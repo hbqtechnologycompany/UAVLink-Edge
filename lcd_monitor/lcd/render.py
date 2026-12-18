@@ -1,4 +1,4 @@
-"""Vẽ 2 khung dashboard 128×128 từ MonitorState."""
+"""Vẽ hai dashboard gọn cho SSD1306 128×64."""
 
 from __future__ import annotations
 
@@ -125,79 +125,111 @@ class _Canvas:
 
 
 class CM5SystemScreen:
-    W = H = 128
-    NET_LINE = 10
+    W, H = 128, 64
 
     def render(self, state: MonitorState) -> Image.Image:
         img = Image.new("1", (self.W, self.H), 0)
         c = _Canvas(ImageDraw.Draw(img), _font())
         state.refresh_clock()
-        W = self.W
-        nl = self.NET_LINE
+        live = state.pixhawk_connected and state.px4_telemetry_valid
+        mode = (state.flight_mode or "LINK")[:6].upper() if live else (
+            "WAIT" if state.pixhawk_connected else "NO PX4"
+        )
+        satellites = str(state.satellites) if live and state.satellites > 0 else "--"
+        battery = f"{state.battery_pct:.0f}%" if live else "--%"
+        header = f"{mode}  GPS {satellites}  BAT {battery}"
+        tiny = ImageFont.load_default(size=7)
+        c._d.rectangle([0, 0, self.W - 1, 9], fill=255)
+        c._d.text((2, 0), header, fill=0, font=tiny)
 
-        c.text(2, 1, state.system_time[:8])
-        c.text_right(W - 2, 1, f"Up {_uptime_short(state.uptime_seconds)}")
-        c.hline(0, 13, W - 1)
+        c.text(2, 11, "PX4")
+        c.text(68, 11, "CM5")
+        c._d.line([(63, 10), (63, 46)], fill=255)
+        if live:
+            c.text(2, 20, c._fit(f"ALT {state.altitude_m:.1f}m", 58))
+            c.text(2, 29, c._fit(f"SPD {state.speed_ms:.1f}m/s", 58))
+            c.text(2, 38, c._fit(f"GPS {state.gps_lock or satellites}", 58))
+        else:
+            link = "WAIT DATA" if state.pixhawk_connected else "NO LINK"
+            c.text(2, 20, f"PX4 {link}")
+            c.text(2, 29, "ALT --")
+            c.text(2, 38, "SPD --  GPS --")
 
-        y = c.section(16, "Network")
-        wifi = state.wifi_ip if state.wifi_ip and state.wifi_ip != "0.0.0.0" else "---"
-        lte = state.lte_ip if state.lte_ip else "---"
-        vpn = state.vpn_ip if state.vpn_ip else "---"
-        via = f"({state.vpn_via})" if state.vpn_via else ""
-        c.text(4, y, f"WiFi {wifi}"[:18])
-        c.text(4, y + nl, f"4G   {lte}"[:18])
-        c.text(4, y + nl * 2, f"VPN  {vpn}"[:14])
-        if via:
-            c.text_right(W - 2, y + nl * 2, via)
-        sig_label = state.signal_source.upper() if state.signal_source else "?"
-        sig_txt = f"{state.signal_dbm} dBm" if state.signal_valid else "N/A"
-        c.text(4, y + nl * 3, f"{sig_label} {sig_txt}"[:18])
-        c.signal_bars(72, y + nl * 3, state.signal_bars)
+        c.text(68, 20, f"CPU {state.cpu_percent}%")
+        c.rect(68, 29, 125, 35)
+        cpu_width = min(54, max(0, int(state.cpu_percent * 0.54)))
+        if cpu_width:
+            c._d.rectangle([70, 31, 69 + cpu_width, 33], fill=255)
+        temp = f"{state.core_temp_c}C" if state.core_temp_c > 0 else "--C"
+        c._d.text((68, 38), f"RAM {state.ram_used_gb:.1f}G T{temp}", fill=255, font=tiny)
 
-        c.dashed(0, y + nl * 4 + 2, W - 1)
-
-        y2 = c.section(y + nl * 4 + 4, "Performance")
-        bw, bh, g = 39, 27, 4
-        ram_label = f"{state.ram_used_gb:.1f}G"
-        if state.ram_total_gb > 0:
-            ram_label = f"{state.ram_percent}%"
-        c.metric_box(2, y2, bw, bh, "CPU", f"{state.cpu_percent}%")
-        c.metric_box(2 + bw + g, y2, bw, bh, "RAM", ram_label)
-        temp = f"{state.core_temp_c} C" if state.core_temp_c > 0 else "---"
-        c.metric_box(2 + (bw + g) * 2, y2, bw, bh, "Temp", temp)
+        c.hline(0, 47, self.W - 1)
+        c._d.text((2, 48), f"SSH {state.ssh_user or 'user'}", fill=255, font=tiny)
+        network = state.active_network or "NET"
+        ip = state.active_ip or "--"
+        c._d.text((2, 56), f"{network} {ip}", fill=255, font=tiny)
         return img
 
 
+class CM5ResourceScreen:
+    W, H = 128, 64
+
+    def render(self, state: MonitorState) -> Image.Image:
+        img = Image.new("1", (self.W, self.H), 0)
+        c = _Canvas(ImageDraw.Draw(img), _font())
+        state.refresh_clock()
+        _banner(c, "PI CM5", "2/2")
+
+        c.text(2, 14, f"CPU {state.cpu_percent}%")
+        cpu_width = min(63, max(0, int(state.cpu_percent * 0.63)))
+        c.rect(58, 14, 125, 22)
+        if cpu_width:
+            c._d.rectangle([60, 16, min(123, 59 + cpu_width), 20], fill=255)
+
+        if state.ram_total_gb > 0:
+            ram = f"RAM {state.ram_used_gb:.1f}/{state.ram_total_gb:.0f}G {state.ram_percent}%"
+        else:
+            ram = "RAM --"
+        c.text(2, 28, c._fit(ram, self.W - 4))
+        temp = f"{state.core_temp_c}C" if state.core_temp_c > 0 else "--"
+        c.text(2, 41, f"TEMP {temp}")
+        c.text(2, 53, f"UP {_uptime_short(state.uptime_seconds)}")
+        return img
+
+
+def _banner(c: _Canvas, title: str, page: str) -> None:
+    c._d.rectangle([0, 0, 127, 9], fill=255)
+    c.text(2, 0, title, fill=0)
+    c.text_right(125, 0, page, fill=0)
+
+
 class DroneScreen:
-    W = H = 128
+    W, H = 128, 64
 
     def render(self, state: MonitorState) -> Image.Image:
         img = Image.new("1", (self.W, self.H), 0)
         c = _Canvas(ImageDraw.Draw(img), _font())
         state.refresh_clock()
 
-        y = c.section(2, state.drone_name[:18] or "DRONEBRIDGE")
         live = state.pixhawk_connected and state.px4_telemetry_valid
+        c.text(2, 0, state.system_time[:8] or "--:--:--")
+        c.text_right(self.W - 2, 0, (state.drone_name or "DRONE")[:10])
+        c.hline(0, 10, self.W - 1)
 
-        def _num(val: float, fmt: str, empty: str = "---") -> str:
-            if not live:
-                return empty
-            return fmt.format(val)
+        if live:
+            mode = state.flight_mode or "--"
+            gps = state.gps_lock or f"{state.satellites}SAT"
+            c.text(2, 12, c._fit(f"PX4 {mode}  GPS {gps}", self.W - 4))
+            c.text(2, 23, c._fit(f"ALT {state.altitude_m:.1f}m SPD {state.speed_ms:.1f}m/s", self.W - 4))
+            c.text(2, 34, c._fit(f"BAT {state.battery_pct:.0f}% CLB {state.vertical_speed_ms:+.1f}m/s", self.W - 4))
+        else:
+            link = "WAIT DATA" if state.pixhawk_connected else "NO PX4 LINK"
+            c.text(2, 12, f"PX4 {link}")
+            c.text(2, 23, "ALT ---  SPD ---")
+            c.text(2, 34, "BAT ---  CLB ---")
 
-        mode = state.flight_mode[:8] if live and state.flight_mode else ("WAIT" if state.pixhawk_connected else "NO PX4")
-        gps = state.gps_lock[:8] if live and state.gps_lock else ("WAIT" if state.pixhawk_connected else "NO PX4")
-        auth = "OK" if state.server_connected else "OFF"
-        cells = [
-            ("Altitude", _num(state.altitude_m, "{:.1f} m")),
-            ("Speed", _num(state.speed_ms, "{:.1f} m/s")),
-            ("Battery", _num(state.battery_pct, "{:.0f} %")),
-            ("Climb", _num(state.vertical_speed_ms, "{:+.1f} m/s")),
-            ("Mode", mode),
-            ("GPS", gps),
-            ("Cloud", auth),
-            ("4G", (state.lte_ip or "---")[:8]),
-        ]
-        c.grid_cells(2, y + 2, cells, ch=26, gap=3)
+        cloud = "UP" if state.server_connected else "DOWN"
+        c.text(2, 46, c._fit(f"CLOUD {cloud}  GPS {state.gps_lock or '--'}", self.W - 4))
         return img
 
 

@@ -60,6 +60,12 @@ if [ -d "$REPO_ROOT/Find_landing" ]; then
         "$REPO_ROOT/Find_landing/" "$INSTALL_DIR/Find_landing/"
 fi
 
+# Quạt: bật từ 40°C (config.txt + thermal trip, idempotent)
+if [ -f "$REPO_ROOT/install/network/setup_fan.sh" ]; then
+    echo "▶ Quạt 40°C..."
+    bash "$REPO_ROOT/install/network/setup_fan.sh" || echo "   ⚠ setup_fan.sh lỗi — bỏ qua"
+fi
+
 # Module 4G / LCD
 for dir in Module_4G lcd_monitor; do
     if [ -d "$REPO_ROOT/$dir" ]; then
@@ -67,6 +73,35 @@ for dir in Module_4G lcd_monitor; do
         rsync -a "$REPO_ROOT/$dir/" "$INSTALL_DIR/$dir/"
     fi
 done
+
+# Cài dependencies và thay legacy LCD writer bằng màn hình SSD1306 lấy telemetry
+# qua API DroneBridge. Cài venv trước khi dừng service cũ để tránh màn hình trống
+# nếu pip hoặc dependency lỗi.
+OLED_UNIT_SRC="$REPO_ROOT/etc/systemd/cm5-px4-oled.service"
+if [ -f "$OLED_UNIT_SRC" ]; then
+    if [ "$(id -u)" -eq 0 ]; then
+        OLED_VENV="$INSTALL_DIR/oled-venv"
+        python3 -m venv "$OLED_VENV"
+        "$OLED_VENV/bin/pip" install --disable-pip-version-check -r "$INSTALL_DIR/lcd_monitor/requirements.txt"
+
+        install -m 644 "$OLED_UNIT_SRC" /etc/systemd/system/cm5-px4-oled.service
+        sed -i "s/^User=.*/User=${RUN_USER}/; s/^Group=.*/Group=${RUN_USER}/" \
+            /etc/systemd/system/cm5-px4-oled.service
+        systemctl daemon-reload
+        systemctl disable --now dronebridge-lcd-monitor.service 2>/dev/null || true
+        systemctl enable cm5-px4-oled.service
+        systemctl restart cm5-px4-oled.service || systemctl start cm5-px4-oled.service
+        echo "✓ OLED service switched to SSD1306 on I2C-3 using DroneBridge API"
+    else
+        echo "⚠️ Source đã sync; cần sudo bash install/service/sync-runtime.sh để cài venv và thay service LCD."
+    fi
+fi
+STACK_TARGET_SRC="$REPO_ROOT/etc/systemd/drone-stack.target"
+if [ -f "$STACK_TARGET_SRC" ] && [ "$(id -u)" -eq 0 ]; then
+    install -m 644 "$STACK_TARGET_SRC" /etc/systemd/system/drone-stack.target
+    systemctl daemon-reload
+    systemctl enable drone-stack.target
+fi
 
 # Cây install/ — script cài và script chạy lúc boot
 if [ -d "$REPO_ROOT/install" ]; then
@@ -127,8 +162,9 @@ if [ "$DO_RESTART" = "1" ]; then
     fi
 else
     echo ""
-    echo "Tiếp theo: sudo bash install/service/sync-runtime.sh --restart"
-    echo "  hoặc: docker restart dronebridge && curl -X POST http://127.0.0.1:8080/api/camera/restart"
+    echo "Để cài venv và chuyển OLED service (không restart DroneBridge):"
+    echo "  sudo bash install/service/sync-runtime.sh --no-build"
+    echo "Muốn restart DroneBridge/camera riêng thì mới dùng --restart."
 fi
 
 echo "===================================================="

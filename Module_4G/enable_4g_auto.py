@@ -930,21 +930,20 @@ def step_configure_interface(ip_addr, gw_addr, dns1, dns2):
     if not iface_up:
         warn(f"{IFACE} vẫn chưa UP sau 5 lần thử — kiểm tra kết nối QMI")
 
-    # DNS vào /etc/resolv.conf (chỉ nếu chưa có)
-    resolv = ""
-    try:
-        with open("/etc/resolv.conf") as f: resolv = f.read()
-    except Exception: pass
-    dns_entries = ""
-    for d in [dns1, dns2]:
-        if d and d not in resolv:
-            dns_entries += f"nameserver {d}\n"
-    if dns_entries:
-        run(["sudo", "sh", "-c", f'echo "{dns_entries.strip()}" >> /etc/resolv.conf'])
-        ok(f"DNS thêm vào /etc/resolv.conf")
+    # KHÔNG ghi DNS nhà mạng vào /etc/resolv.conf.
+    # WiFi/NetworkManager giữ DNS admin; 4G chỉ cấp IP cho wwan0.
+    # Prefer_4g chỉ chọn đường cloud (PBR table 100), không được làm rối WiFi.
+    if dns1 or dns2:
+        info(f"DNS nhà mạng (chỉ lưu trạng thái modem, không ghi resolv.conf): {dns1 or '-'} {dns2 or ''}")
+        try:
+            os.makedirs("/run/dronebridge", exist_ok=True)
+            with open("/run/dronebridge/modem_dns.json", "w", encoding="utf-8") as f:
+                json.dump({"dns1": dns1, "dns2": dns2, "iface": IFACE}, f)
+        except Exception as e:
+            warn(f"Không ghi modem_dns.json: {e}")
 
-    warn("Default route KHÔNG được thêm tự động — SSH/WiFi không bị ảnh hưởng")
-    print(f"    → Để dùng 4G: sudo ip route add default dev {IFACE} metric 200")
+    warn("Default route hệ thống KHÔNG thêm trên wwan0 — WiFi/SSH giữ nguyên")
+    info("Cloud uplink do dronebridge-netmon set trên PBR table 100 (không đụng main/wlan0)")
 
     # Hiển thị ifconfig
     rc, out, _ = run(["ip", "addr", "show", IFACE])
@@ -970,8 +969,7 @@ def step_configure_interface(ip_addr, gw_addr, dns1, dns2):
                 if "packets transmitted" in line or "rtt" in line:
                     print(f"    {line}")
         else:
-            warn("Ping thất bại — tín hiệu yếu hoặc cần thêm default route")
-            info(f"    → sudo ip route add default dev {IFACE} metric 200")
+            warn("Ping thất bại — tín hiệu yếu hoặc APN/PDP chưa ổn (không đụng WiFi)")
 
     return True
 

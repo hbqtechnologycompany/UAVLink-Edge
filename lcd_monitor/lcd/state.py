@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from getpass import getuser
+from socket import gethostname
 
 
 @dataclass
@@ -11,6 +13,10 @@ class MonitorState:
     """Toàn bộ dữ liệu 2 khung CM5 + Drone — hệ thống khác chỉ sửa object này."""
 
     # CM5 / mạng — mặc định trung tính (không dùng số demo)
+    hostname: str = field(default_factory=gethostname)
+    ssh_user: str = field(default_factory=getuser)
+    active_network: str = ""
+    active_ip: str = ""
     system_time: str = ""
     uptime_seconds: int = 0
     wifi_ip: str = ""

@@ -202,11 +202,32 @@ def _merge_network_status(state: MonitorState) -> None:
 
     active = net.get("active_interface")
     if active:
-        state.vpn_via = _vpn_via_label(str(active))
+        active = str(active)
+        state.vpn_via = _vpn_via_label(active)
+        if active.startswith(("wlan", "wl")):
+            state.active_network = "WIFI"
+            state.active_ip = state.wifi_ip
+        elif active in ("wwan0", "usb0", "ppp0", "rmnet0", "rmnet_data0"):
+            state.active_network = "4G"
+            state.active_ip = state.lte_ip
+        elif active.startswith(("eth", "end")):
+            state.active_network = "ETH"
+            ethernet = net.get("ethernet") or {}
+            state.active_ip = str(ethernet.get("ip") or "")
     elif g4.get("online"):
         state.vpn_via = "4G"
+        state.active_network = "4G"
+        state.active_ip = state.lte_ip
     elif wifi.get("online"):
         state.vpn_via = "WiFi"
+        state.active_network = "WIFI"
+        state.active_ip = state.wifi_ip
+
+    if not state.active_ip:
+        if wifi.get("online") and state.wifi_ip:
+            state.active_network, state.active_ip = "WIFI", state.wifi_ip
+        elif g4.get("online") and state.lte_ip:
+            state.active_network, state.active_ip = "4G", state.lte_ip
 
     _apply_cloud_signal(state, net)
 

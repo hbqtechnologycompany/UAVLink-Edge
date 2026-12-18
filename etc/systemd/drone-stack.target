@@ -1,6 +1,6 @@
 [Unit]
 Description=Drone Stack — 4G + DroneBridge (Go)
-Wants=dronebridge-eth-setup.service dronebridge-camera-setup.service dronebridge-lcd-i2c-setup.service dronebridge-4g-init.service dronebridge-netmon.service dronebridge.service dronebridge-lcd-monitor.service
+Wants=dronebridge-eth-setup.service dronebridge-camera-setup.service dronebridge-lcd-i2c-setup.service dronebridge-4g-init.service dronebridge-netmon.service dronebridge.service cm5-px4-oled.service
 After=network-online.target dronebridge-eth-setup.service dronebridge-camera-setup.service dronebridge-lcd-i2c-setup.service
 
 [Install]

@@ -733,6 +733,88 @@
             transform: none;
             box-shadow: none;
         }
+    
+        /* ---- Gimbal modal ---- */
+        #gimbalModal .modal-content { max-width: 940px; padding: 0; background: #fff; color: #0f172a; border: 0; max-height: 92vh; overflow: hidden; display: flex; flex-direction: column; }
+        #gimbalModal { --gm-line: #e2e8f0; --gm-fill: #e8edf5; --gm-mute: #64748b; --gm-blue: #2563eb; }
+        .gm-head { display: flex; align-items: center; gap: .9rem; padding: .75rem 1.5rem; border-bottom: 1px solid var(--gm-line); }
+        .gm-logo { width: 2.6rem; height: 2.6rem; border-radius: .7rem; background: #e8f0fe; color: var(--gm-blue); display: grid; place-items: center; font-size: 1.3rem; }
+        .gm-title { font-size: 1.2rem; font-weight: 700; }
+        .gm-title small { font-size: .8rem; font-weight: 500; color: var(--gm-mute); margin-left: .4rem; }
+        .gm-head-right { margin-left: auto; display: flex; align-items: center; gap: .7rem; font-size: .9rem; }
+        .gm-switch { width: 2.7rem; height: 1.5rem; border-radius: 1rem; background: #cbd5e1; position: relative; cursor: pointer; transition: background .15s; }
+        .gm-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 1.2rem; height: 1.2rem; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+        .gm-switch.active { background: var(--gm-blue); }
+        .gm-switch.active::after { left: calc(100% - 1.2rem - 3px); }
+        .gm-state { font-size: .8rem; font-weight: 600; color: var(--gm-blue); min-width: 4.5rem; }
+        .gm-state.bad { color: #dc2626; }
+        .gm-state.good { color: #15803d; }
+        #gimbalModal .close-btn { color: var(--gm-mute); margin-left: .5rem; }
+        .gm-body { display: grid; grid-template-columns: 1fr 1fr; overflow-y: auto; flex: 1; }
+        .gm-col { padding: 1rem 1.5rem; min-width: 0; }
+        .gm-col + .gm-col { border-left: 1px solid var(--gm-line); }
+        .gm-sec { padding-bottom: .75rem; margin-bottom: .75rem; border-bottom: 1px solid var(--gm-line); }
+        .gm-sec:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+        .gm-h { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 600; font-size: .95rem; margin-bottom: .5rem; flex-wrap: wrap; }
+        .gm-h a { font-size: .75rem; font-weight: 500; color: var(--gm-blue); cursor: pointer; text-decoration: none; }
+        .gm-seg { display: inline-flex; background: var(--gm-fill); border-radius: .7rem; padding: 3px; gap: 2px; }
+        .gm-seg.full { display: flex; }
+        .gm-seg.full button { flex: 1; }
+        .gm-seg button { border: 0; background: transparent; padding: .3rem .7rem; border-radius: .55rem; font: inherit; font-size: .82rem; white-space: nowrap; color: #334155; cursor: pointer; }
+        .gm-seg button.on { background: #fff; font-weight: 600; box-shadow: 0 1px 3px rgba(15,23,42,.18); color: #0f172a; }
+        .gm-seg button:disabled { opacity: .45; cursor: not-allowed; }
+        .gm-seg button { line-height: 1.25; }
+        .gm-tag { display: block; font-size: .65rem; font-weight: 600; letter-spacing: .02em; margin-top: .1rem; color: #94a3b8; }
+        .gm-tag.run { color: #15803d; }
+        .gm-tag.pick { color: var(--gm-blue); }
+        .gm-mode { margin-top: .5rem; padding: .4rem .7rem; border-radius: .6rem; font-size: .8rem; line-height: 1.45; background: #f1f5f9; color: #334155; }
+        .gm-mode.run { background: #dcfce7; color: #14532d; }
+        .gm-mode.warn { background: #fef3c7; color: #78350f; }
+        .gm-lock { opacity: .45; pointer-events: none; }
+        .gm-pill { border: 1px solid #cbd5e1; background: #fff; border-radius: .6rem; padding: .4rem .7rem; font: inherit; font-size: .8rem; color: #334155; cursor: pointer; }
+        .gm-pill.on { border-color: var(--gm-blue); color: var(--gm-blue); font-weight: 600; }
+        .gm-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem .8rem; }
+        .gm-lbl { display: block; font-size: .75rem; color: var(--gm-mute); margin-bottom: .15rem; }
+        .gm-select, .gm-num { width: 100%; background: var(--gm-fill); border: 1px solid transparent; border-radius: .6rem; padding: .4rem .7rem; font: inherit; font-size: .88rem; color: #0f172a; }
+        .gm-select:focus, .gm-num:focus { outline: 2px solid #93b4f5; background: #fff; }
+        .gm-num { text-align: center; font-family: 'JetBrains Mono', ui-monospace, monospace; padding: .45rem .3rem; }
+        .gm-hint { font-size: .72rem; color: var(--gm-mute); margin-top: .35rem; line-height: 1.35; }
+        .gm-btns { display: flex; flex-wrap: wrap; gap: .6rem; }
+        .gm-btns.nowrap { flex-wrap: nowrap; gap: .45rem; }
+        .gm-btns.nowrap .gm-btn { flex: 1 1 auto; min-width: 0; padding: .5rem .4rem; font-size: .8rem; white-space: nowrap; }
+        .gm-btn { border: 1px solid transparent; border-radius: .6rem; padding: .5rem 1.1rem; font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer; color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
+        .gm-btn:disabled { opacity: .55; cursor: wait; }
+        .gm-btn.line { background: #fff; border-color: #cbd5e1; color: #334155; }
+        .gm-btn.blue { background: var(--gm-blue); }
+        .gm-btn.green { background: #15803d; }
+        .gm-btn.amber { background: #b45309; }
+        .gm-btn.grow { flex: 1; }
+        .gm-box { margin-top: .5rem; padding: .45rem .7rem; border-radius: .6rem; font-size: .8rem; white-space: pre-line; background: #f1f5f9; color: #334155; line-height: 1.5; }
+        .gm-box.ok { background: #dcfce7; color: #14532d; }
+        .gm-box.bad { background: #fee2e2; color: #7f1d1d; }
+        .gm-banner { display: none; margin: 1rem 1.75rem 0; }
+        .gm-table { width: 100%; border: 1px solid var(--gm-line); border-radius: .7rem; border-collapse: separate; border-spacing: 0; font-size: .88rem; }
+        .gm-table th { text-align: left; font-size: .75rem; font-weight: 500; color: var(--gm-mute); padding: .3rem .75rem; background: #f8fafc; }
+        .gm-table th:nth-child(n+2), .gm-table td:nth-child(n+2) { text-align: center; }
+        .gm-table td { padding: .25rem .75rem; border-top: 1px solid var(--gm-line); }
+        .gm-table .na td { color: #94a3b8; }
+        .gm-table .gm-num { width: 4.6rem; display: inline-block; }
+        .gm-dials { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-bottom: .6rem; }
+        .gm-dials.three { grid-template-columns: 1fr 1fr 1fr; }
+        .gm-dial { border: 1px solid var(--gm-line); border-radius: .7rem; padding: .3rem .6rem; position: relative; }
+        .gm-dial span { font-size: .75rem; color: var(--gm-mute); }
+        .gm-dial b { position: absolute; top: .3rem; right: .6rem; font-size: .75rem; font-family: ui-monospace, monospace; }
+        .gm-dial svg { width: 100%; height: 3.6rem; display: block; }
+        .gm-slide { display: flex; align-items: center; gap: .6rem; margin-bottom: .4rem; }
+        .gm-slide .row { display: block; flex: none; width: 6.4rem; font-size: .78rem; line-height: 1.2; color: #334155; }
+        .gm-slide .row i { display: block; font-style: normal; font-size: .7rem; color: var(--gm-mute); font-family: ui-monospace, monospace; }
+        .gm-slide .ctl { flex: 1; display: flex; align-items: center; gap: .6rem; min-width: 0; }
+        .gm-slide input[type=range] { flex: 1; accent-color: var(--gm-blue); }
+        .gm-slide .gm-num { width: 4.2rem; padding: .3rem .2rem; }
+        .gm-slide input:disabled { opacity: .5; cursor: not-allowed; }
+        .gm-foot { display: flex; align-items: center; gap: .6rem; padding: .6rem 1.5rem; border-top: 1px solid var(--gm-line); background: #f8fafc; }
+        .gm-sum { margin-right: auto; font-family: ui-monospace, monospace; font-size: .75rem; color: var(--gm-mute); }
+        @media (max-width: 760px) { .gm-body { grid-template-columns: 1fr; } .gm-col + .gm-col { border-left: 0; border-top: 1px solid var(--gm-line); } }
     </style>
 </head>
 <body>
@@ -837,6 +919,18 @@
                 </div>
                 <div id="landing-status" class="status-indicator status-info">
                     Template: Default
+                </div>
+            </div>
+
+            <!-- Gimbal -->
+            <div class="setting-card" style="--accent-color: var(--accent-blue);">
+                <div class="card-icon">🎯</div>
+                <div class="card-title">Gimbal</div>
+                <div class="card-desc">
+                    Chọn điều khiển gimbal bằng UART hoặc PWM, có kiểm tra trước khi lưu.
+                </div>
+                <div class="card-actions">
+                    <button class="btn btn-primary" onclick="openGimbalSettings()">Configure Gimbal</button>
                 </div>
             </div>
 
@@ -1013,6 +1107,160 @@ Loading GPS information...
                 <button class="btn btn-primary" onclick="startCompassCalib()">Start</button>
                 <button class="btn btn-danger" onclick="cancelCompassCalib()">Cancel</button>
                 <button class="btn btn-secondary" onclick="closeModal('compassModal')">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal for Gimbal Settings -->
+    <div id="gimbalModal" class="modal">
+        <div class="modal-content">
+            <div class="gm-head">
+                <div class="gm-logo">◎</div>
+                <div class="gm-title">Gimbal<small>C-20T · 3-Axis</small></div>
+                <div class="gm-head-right">
+                    <span>Bật quản lý gimbal</span>
+                    <div class="gm-switch" id="gimbal-enabled" onclick="this.classList.toggle('active'); gmSummary()"></div>
+                    <span class="gm-state" id="gimbal-state">Đang tắt</span>
+                    <button class="close-btn" onclick="closeGimbalSettings()">×</button>
+                </div>
+            </div>
+            <div class="gm-box gm-banner" id="gimbal-live"></div>
+
+            <div class="gm-body">
+                <div class="gm-col">
+                    <div class="gm-sec">
+                        <div class="gm-h">Đường điều khiển</div>
+                        <input type="hidden" id="gimbal-primary" value="pwm">
+                        <div class="gm-seg full" id="gm-path">
+                            <button data-v="pwm" onclick="setGimbalPath('pwm')">PWM (PX4)<small class="gm-tag"></small></button>
+                            <button data-v="uart" onclick="setGimbalPath('uart')">MAVLink (UART)<small class="gm-tag"></small></button>
+                            <button data-v="sbus" disabled title="Chưa hỗ trợ">S.BUS / CRSF<small class="gm-tag">🔒 chưa hỗ trợ</small></button>
+                        </div>
+                    </div>
+
+                    <!-- PWM only -->
+                    <div id="gimbal-path-pwm">
+                        <div class="gm-sec">
+                            <div class="gm-h">Cấu hình chân PX4 (PWM)
+                                <span style="display:flex;gap:.4rem;align-items:center">
+                                    <span class="gm-seg" id="gm-group">
+                                        <button data-v="MAIN" onclick="gmSetGroup('MAIN')">MAIN</button>
+                                        <button data-v="AUX" onclick="gmSetGroup('AUX')">AUX</button>
+                                    </span>
+                                    <button class="gm-pill" data-first="1" onclick="gmPreset(1)">1–4</button>
+                                    <button class="gm-pill" data-first="5" onclick="gmPreset(5)">5–8</button>
+                                </span>
+                            </div>
+                            <div class="gm-grid2">
+                                <div><label class="gm-lbl">PWM1 · Chế độ</label><select class="gm-select gm-ch" onchange="gmSummary()"></select></div>
+                                <div><label class="gm-lbl">PWM2 · Độ nhạy</label><select class="gm-select gm-ch" onchange="gmSummary()"></select></div>
+                                <div><label class="gm-lbl">PWM3 · Pitch</label><select class="gm-select gm-ch" onchange="gmSummary()"></select></div>
+                                <div><label class="gm-lbl">PWM4 · Yaw</label><select class="gm-select gm-ch" onchange="gmSummary()"></select></div>
+                            </div>
+                        </div>
+                        <div class="gm-sec">
+                            <div class="gm-h">Chế độ hoạt động C-20T</div>
+                            <div class="gm-grid2">
+                                <div>
+                                    <label class="gm-lbl">Chế độ ổn định</label>
+                                    <select class="gm-select" id="gm-mode" onchange="gmSummary()">
+                                        <option value="1">M0 · Thường dùng 1</option>
+                                        <option value="2">M1 · Thường dùng 2</option>
+                                        <option value="3">M2 · Thường dùng 3</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="gm-lbl">Độ nhạy theo dõi</label>
+                                    <div class="gm-seg full" id="gm-sens">
+                                        <button data-v="1" onclick="gmSetSens(1)">Thấp</button>
+                                        <button data-v="2" onclick="gmSetSens(2)">Trung bình</button>
+                                        <button data-v="3" onclick="gmSetSens(3)">Cao</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="gm-sec">
+                            <div class="gm-btns nowrap">
+                                <button class="gm-btn line gimbal-px4-btn" onclick="gimbalPX4('check')">🔍 Kiểm tra</button>
+                                <button class="gm-btn blue gimbal-px4-btn" onclick="gimbalPX4('apply')">⬇ Áp dụng PX4</button>
+                                <button class="gm-btn amber gimbal-px4-btn" onclick="gimbalPX4('reboot')">⟳ Khởi động lại FC</button>
+                            </div>
+                            <div class="gm-box" id="gimbal-px4-result" style="display:none"></div>
+                        </div>
+                    </div>
+
+                    <!-- UART only -->
+                    <div id="gimbal-path-uart" style="display:none">
+                        <div class="gm-sec">
+                            <div class="gm-h">Cổng UART gimbal</div>
+                            <div style="display:flex;gap:.5rem">
+                                <select id="gimbal-port" class="gm-select" style="flex:1;min-width:0" onchange="gmSummary()"></select>
+                                <button class="gm-btn line" onclick="scanGimbalPorts()">🔍 Quét</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="gm-col">
+                    <div class="gm-sec">
+                        <div class="gm-h">Tầm quay (độ) <a onclick="gmResetLimits()">Mặc định C-20T</a></div>
+                        <table class="gm-table">
+                            <tr><th>Trục</th><th>Min</th><th>Max</th></tr>
+                            <tr><td>Pitch</td>
+                                <td><input class="gm-num" id="gm-pmin" type="number" onchange="gmLimitsChanged()"> °</td>
+                                <td><input class="gm-num" id="gm-pmax" type="number" onchange="gmLimitsChanged()"> °</td></tr>
+                            <tr><td>Yaw</td>
+                                <td><input class="gm-num" id="gm-ymin" type="number" onchange="gmLimitsChanged()"> °</td>
+                                <td><input class="gm-num" id="gm-ymax" type="number" onchange="gmLimitsChanged()"> °</td></tr>
+                            <tr id="gm-roll-row" class="na" title="Roll chỉ điều khiển được qua UART"><td>Roll</td>
+                                <td><span class="gm-rdash">–</span><span class="gm-rin" style="display:none"><input class="gm-num" id="gm-rmin" type="number" onchange="gmLimitsChanged()"> °</span></td>
+                                <td><span class="gm-rdash">–</span><span class="gm-rin" style="display:none"><input class="gm-num" id="gm-rmax" type="number" onchange="gmLimitsChanged()"> °</span></td></tr>
+                        </table>
+                    </div>
+
+                    <div class="gm-sec">
+                        <div class="gm-h">Kiểm tra góc quay <span class="gm-hint" style="margin:0" id="gimbal-test-status">Chưa test</span></div>
+                        <div class="gm-dials">
+                            <div class="gm-dial"><span>Pitch</span><b id="gm-pv">0°</b>
+                                <svg viewBox="0 0 120 90"><path id="gm-parc" fill="none" stroke="#cfe0fb" stroke-width="10" stroke-linecap="round"/>
+                                    <line x1="14" y1="45" x2="106" y2="45" stroke="#cbd5e1" stroke-dasharray="3 3"/>
+                                    <line id="gm-pneedle" x1="60" y1="45" x2="94" y2="45" stroke="#2563eb" stroke-width="3" stroke-linecap="round"/>
+                                    <circle cx="60" cy="45" r="4" fill="#2563eb"/></svg></div>
+                            <div class="gm-dial"><span>Yaw</span><b id="gm-yv">0°</b>
+                                <svg viewBox="0 0 120 90"><path id="gm-yarc" fill="none" stroke="#cfe0fb" stroke-width="10" stroke-linecap="round"/>
+                                    <line x1="60" y1="13" x2="60" y2="77" stroke="#cbd5e1" stroke-dasharray="3 3"/>
+                                    <line id="gm-yneedle" x1="60" y1="45" x2="60" y2="14" stroke="#2563eb" stroke-width="3" stroke-linecap="round"/>
+                                    <circle cx="60" cy="45" r="4" fill="#2563eb"/></svg></div>
+                            <div class="gm-dial" id="gm-rdial" style="display:none"><span>Roll</span><b id="gm-rv">0°</b>
+                                <svg viewBox="0 0 120 90"><path id="gm-rarc" fill="none" stroke="#cfe0fb" stroke-width="10" stroke-linecap="round"/>
+                                    <line x1="60" y1="13" x2="60" y2="77" stroke="#cbd5e1" stroke-dasharray="3 3"/>
+                                    <line id="gm-rneedle" x1="60" y1="45" x2="60" y2="14" stroke="#2563eb" stroke-width="3" stroke-linecap="round"/>
+                                    <circle cx="60" cy="45" r="4" fill="#2563eb"/></svg></div>
+                        </div>
+                        <div class="gm-slide">
+                            <div class="row"><span id="gimbal-test-pitch-label">Pitch</span><i id="gm-pus"></i></div>
+                            <div class="ctl"><input type="range" id="gm-pslide" oninput="gmFromSlider('pitch')"><input class="gm-num" type="number" id="gimbal-test-pitch" value="-30" oninput="gmFromNumber('pitch')"></div>
+                        </div>
+                        <div class="gm-slide">
+                            <div class="row"><span id="gimbal-test-yaw-label">Yaw</span><i id="gm-yus"></i></div>
+                            <div class="ctl"><input type="range" id="gm-yslide" oninput="gmFromSlider('yaw')"><input class="gm-num" type="number" id="gimbal-test-yaw" value="0" oninput="gmFromNumber('yaw')"></div>
+                        </div>
+                        <div class="gm-slide" id="gm-rslider" style="display:none">
+                            <div class="row"><span id="gimbal-test-roll-label">Roll</span><i></i></div>
+                            <div class="ctl"><input type="range" id="gm-rslide" oninput="gmFromSlider('roll')"><input class="gm-num" type="number" id="gimbal-test-roll" value="0" oninput="gmFromNumber('roll')"></div>
+                        </div>
+                        <div class="gm-btns">
+                            <button class="gm-btn green grow gimbal-test-btn" id="gm-live-btn" onclick="gmToggleLive()">▶ Vào chế độ kiểm tra</button>
+                        </div>
+                        <div class="gm-box" id="gimbal-test-result" style="display:none"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="gm-foot">
+                <span class="gm-sum" id="gm-summary"></span>
+                <button class="gm-btn line" onclick="closeGimbalSettings()">Đóng</button>
+                <button class="gm-btn blue" onclick="saveGimbalSettings()">Lưu &amp; áp dụng</button>
             </div>
         </div>
     </div>
@@ -1447,6 +1695,485 @@ Loading GPS information...
 
         function closeModal(modalId) {
             document.getElementById(modalId).classList.remove('active');
+        }
+
+        let gimbalTimer = null;
+        let gimbalTesting = false;
+        // What the system is really running (saved config), as opposed to the path selected for editing.
+        let gmApplied = { enabled: false, primary: 'pwm' };
+        let gimbalHW = { pitch: [-105, 145], yaw: [-160, 160], roll: [-45, 45] };
+        const gmRange = () => gimbalHW;
+        const gmEl = id => document.getElementById(id);
+        const gmChannels = () => Array.from(document.querySelectorAll('.gm-ch'));
+
+        function gimbalPath() { return gmEl('gimbal-primary').value; }
+
+        function gmMark(containerId, value) {
+            gmEl(containerId).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === String(value)));
+        }
+        const gmGroup = () => gmEl('gm-group').querySelector('.on')?.dataset.v || 'MAIN';
+        const gmSens = () => Number(gmEl('gm-sens').querySelector('.on')?.dataset.v || 2);
+
+        function gmFillChannels(selected) {
+            const group = gmGroup();
+            gmChannels().forEach((sel, i) => {
+                sel.replaceChildren();
+                for (let n = 1; n <= 8; n++) sel.add(new Option(`${group} ${n}`, n));
+                sel.value = selected[i];
+            });
+            document.querySelectorAll('[data-first]').forEach(b => {
+                const first = Number(b.dataset.first);
+                b.classList.toggle('on', selected.join() === [first, first + 1, first + 2, first + 3].join());
+            });
+        }
+        const gmChannelValues = () => gmChannels().map(sel => Number(sel.value));
+
+        function gmSetGroup(group) {
+            const keep = gmChannelValues();
+            gmMark('gm-group', group);
+            gmFillChannels(keep);
+            gmSummary();
+        }
+        function gmPreset(first) { gmFillChannels([first, first + 1, first + 2, first + 3]); gmSummary(); }
+        function gmSetSens(level) { gmMark('gm-sens', level); gmSummary(); }
+
+        function gmLimits() {
+            return {
+                pitch_min: Number(gmEl('gm-pmin').value), pitch_max: Number(gmEl('gm-pmax').value),
+                yaw_min: Number(gmEl('gm-ymin').value), yaw_max: Number(gmEl('gm-ymax').value),
+                roll_min: Number(gmEl('gm-rmin').value), roll_max: Number(gmEl('gm-rmax').value),
+            };
+        }
+        function gmSetLimits(l) {
+            gmEl('gm-pmin').value = l.pitch_min; gmEl('gm-pmax').value = l.pitch_max;
+            gmEl('gm-ymin').value = l.yaw_min; gmEl('gm-ymax').value = l.yaw_max;
+            gmEl('gm-rmin').value = l.roll_min ?? gimbalHW.roll[0]; gmEl('gm-rmax').value = l.roll_max ?? gimbalHW.roll[1];
+            gmLimitsChanged();
+        }
+        function gmResetLimits() {
+            const r = gmRange();
+            gmSetLimits({ pitch_min: r.pitch[0], pitch_max: r.pitch[1], yaw_min: r.yaw[0], yaw_max: r.yaw[1], roll_min: r.roll[0], roll_max: r.roll[1] });
+        }
+        // Keep each limit inside the mechanical range and min < max.
+        function gmLimitsChanged() {
+            const hw = gmRange();
+            const clamp = (id, lo, hi) => { const el = gmEl(id); el.value = Math.round(Math.max(lo, Math.min(hi, Number(el.value) || 0))); };
+            clamp('gm-pmin', hw.pitch[0], hw.pitch[1] - 1);
+            clamp('gm-pmax', hw.pitch[0] + 1, hw.pitch[1]);
+            clamp('gm-ymin', hw.yaw[0], hw.yaw[1] - 1);
+            clamp('gm-ymax', hw.yaw[0] + 1, hw.yaw[1]);
+            clamp('gm-rmin', hw.roll[0], hw.roll[1] - 1);
+            clamp('gm-rmax', hw.roll[0] + 1, hw.roll[1]);
+            const l = gmLimits();
+            if (l.roll_min >= l.roll_max) gmEl('gm-rmin').value = l.roll_max - 1;
+            if (l.pitch_min >= l.pitch_max) gmEl('gm-pmin').value = l.pitch_max - 1;
+            if (l.yaw_min >= l.yaw_max) gmEl('gm-ymin').value = l.yaw_max - 1;
+            gmUpdateTest();
+        }
+
+        // Pulse the flight controller outputs for an angle (-1..0 -> 1000..1500, 0..1 -> 1500..2000).
+        function gmPulse(deg, lo, hi) {
+            const span = deg < 0 ? Math.abs(lo) : hi;
+            return Math.round(1500 + 500 * (span ? Math.max(-1, Math.min(1, deg / span)) : 0));
+        }
+
+        function gmArc(cx, cy, r, from, to, clockwise) {
+            const pt = a => clockwise
+                ? [cx + r * Math.sin(a * Math.PI / 180), cy - r * Math.cos(a * Math.PI / 180)]
+                : [cx + r * Math.cos(a * Math.PI / 180), cy - r * Math.sin(a * Math.PI / 180)];
+            const [x0, y0] = pt(from), [x1, y1] = pt(to);
+            return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${Math.abs(to - from) > 180 ? 1 : 0} ${clockwise ? 1 : 0} ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+        }
+
+        // Sliders, dials and pulse read-outs follow the limits and the typed angle.
+        function gmUpdateTest() {
+            const l = gmLimits();
+            const pwm = gimbalPath() === 'pwm';
+            const axes = { pitch: [l.pitch_min, l.pitch_max], yaw: [l.yaw_min, l.yaw_max], roll: [l.roll_min, l.roll_max] };
+            const slideId = { pitch: 'gm-pslide', yaw: 'gm-yslide', roll: 'gm-rslide' };
+            const names = { pitch: 'Pitch', yaw: 'Yaw', roll: 'Roll' };
+            for (const [axis, [lo, hi]] of Object.entries(axes)) {
+                const slide = gmEl(slideId[axis]);
+                const num = gmEl('gimbal-test-' + axis);
+                slide.min = num.min = lo; slide.max = num.max = hi;
+                let v = Number(num.value) || 0;
+                v = Math.max(lo, Math.min(hi, v));
+                num.value = v; slide.value = v;
+                gmEl(`gimbal-test-${axis}-label`).textContent = `${names[axis]} (${lo}..${hi}°)`;
+            }
+            const pitch = Number(gmEl('gimbal-test-pitch').value), yaw = Number(gmEl('gimbal-test-yaw').value);
+            const yawSpan = Math.max(Math.abs(l.yaw_min), Math.abs(l.yaw_max));
+            gmEl('gm-pus').textContent = pwm ? `${gmPulse(pitch, l.pitch_min, l.pitch_max)} µs` : '';
+            gmEl('gm-yus').textContent = pwm ? `${gmPulse(yaw, -yawSpan, yawSpan)} µs` : '';
+            gmEl('gm-pv').textContent = pitch + '°';
+            gmEl('gm-yv').textContent = yaw + '°';
+            gmEl('gm-parc').setAttribute('d', gmArc(60, 45, 34, l.pitch_min, l.pitch_max, false));
+            gmEl('gm-yarc').setAttribute('d', gmArc(60, 45, 34, l.yaw_min, l.yaw_max, true));
+            const rad = pitch * Math.PI / 180;
+            gmEl('gm-pneedle').setAttribute('x2', (60 + 34 * Math.cos(rad)).toFixed(1));
+            gmEl('gm-pneedle').setAttribute('y2', (45 - 34 * Math.sin(rad)).toFixed(1));
+            const yrad = yaw * Math.PI / 180;
+            gmEl('gm-yneedle').setAttribute('x2', (60 + 31 * Math.sin(yrad)).toFixed(1));
+            gmEl('gm-yneedle').setAttribute('y2', (45 - 31 * Math.cos(yrad)).toFixed(1));
+            const roll = Number(gmEl('gimbal-test-roll').value);
+            gmEl('gm-rv').textContent = roll + '°';
+            gmEl('gm-rarc').setAttribute('d', gmArc(60, 45, 34, l.roll_min, l.roll_max, true));
+            const rrad = roll * Math.PI / 180;
+            gmEl('gm-rneedle').setAttribute('x2', (60 + 31 * Math.sin(rrad)).toFixed(1));
+            gmEl('gm-rneedle').setAttribute('y2', (45 - 31 * Math.cos(rrad)).toFixed(1));
+        }
+        function gmFromSlider(axis) {
+            gmEl('gimbal-test-' + axis).value = gmEl({ pitch: 'gm-pslide', yaw: 'gm-yslide', roll: 'gm-rslide' }[axis]).value;
+            gmUpdateTest();
+            gmLiveSend();
+        }
+        function gmFromNumber() { gmUpdateTest(); gmLiveSend(); }
+
+        // ---- Live test mode: the gimbal follows the sliders; leaving returns it to 0 ----
+        let gmLiveBusy = false, gmLivePending = false, gmLiveFirst = false, gmLeaving = false, gmLiveTimer = null;
+
+        function gmSetLiveUI() {
+            const on = gimbalTesting;
+            const btn = gmEl('gm-live-btn');
+            btn.textContent = on ? '■ Rời chế độ kiểm tra (về 0°)' : '▶ Vào chế độ kiểm tra';
+            btn.classList.toggle('green', !on);
+            btn.classList.toggle('amber', on);
+            ['gm-pslide', 'gm-yslide', 'gm-rslide', 'gimbal-test-pitch', 'gimbal-test-yaw', 'gimbal-test-roll']
+                .forEach(id => gmEl(id).disabled = !on);
+            const status = gmEl('gimbal-test-status');
+            if (on) { status.textContent = '● ĐANG KIỂM TRA: kéo thanh để điều khiển'; status.style.color = '#2563eb'; }
+            if (on && !gmLiveTimer) gmLiveTimer = setInterval(() => gmLiveSend(), 2000); // keep-alive
+            if (!on && gmLiveTimer) { clearInterval(gmLiveTimer); gmLiveTimer = null; }
+        }
+
+        function gmToggleLive() {
+            if (gimbalTesting) { gmLeaveLive(); return; }
+            // Always enter at 0/0/0 so the gimbal never jumps to a stale value.
+            ['pitch', 'yaw', 'roll'].forEach(a => gmEl('gimbal-test-' + a).value = 0);
+            gmUpdateTest();
+            setGimbalBox('gimbal-test-result', '', '');
+            gimbalTesting = true;
+            gmLiveFirst = true;
+            gmSetLiveUI();
+            gmLiveSend();
+        }
+
+        function gmLeaveLive() {
+            if (!gimbalTesting || gmLeaving) return;
+            gmLeaving = true; // stop new live commands, let the one in flight finish
+            const finish = () => gmLiveBusy ? setTimeout(finish, 40) : testGimbal('reset');
+            finish();
+        }
+
+        function gmLiveSend() {
+            if (!gimbalTesting || gmLeaving) return;
+            if (gmLiveBusy) { gmLivePending = true; return; }
+            gmLiveBusy = true;
+            const uart = gimbalPath() === 'uart';
+            fetch('/api/gimbal/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'live',
+                    path: gimbalPath(),
+                    port: gmEl('gimbal-port').value,
+                    pitch: Number(gmEl('gimbal-test-pitch').value),
+                    yaw: Number(gmEl('gimbal-test-yaw').value),
+                    roll: uart ? Number(gmEl('gimbal-test-roll').value) : 0,
+                }),
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.success) throw new Error(data.message);
+                    if (!gimbalTesting || gmLeaving) return;
+                    gmLiveFirst = false;
+                    const res = data.result;
+                    let text = res.message;
+                    if (res.feedback) {
+                        const f = res.feedback;
+                        text += `\nCamera: pitch ${f.pitch.toFixed(1)}°, yaw ${f.yaw.toFixed(1)}°, roll ${f.roll.toFixed(1)}°`;
+                        text += `\nĐộng cơ: pitch ${f.motor_pitch.toFixed(1)}°, yaw ${f.motor_yaw.toFixed(1)}°, roll ${f.motor_roll.toFixed(1)}°`;
+                    }
+                    setGimbalBox('gimbal-test-result', res.ok ? 'ok' : 'bad', text);
+                })
+                .catch(err => {
+                    if (!gimbalTesting || gmLeaving) return;
+                    setGimbalBox('gimbal-test-result', 'bad', err.message);
+                    if (gmLiveFirst) { // could not even open the session
+                        gimbalTesting = false;
+                        gmLiveFirst = false;
+                        gmSetLiveUI();
+                        const status = gmEl('gimbal-test-status');
+                        status.textContent = '✗ Lỗi';
+                        status.style.color = '#dc2626';
+                    }
+                })
+                .finally(() => {
+                    gmLiveBusy = false;
+                    if (gmLivePending) { gmLivePending = false; gmLiveSend(); }
+                });
+        }
+
+        const gmPathName = { pwm: 'PWM (PX4)', uart: 'UART (CM5)' };
+
+        // Which path runs, which is only selected, which is locked.
+        function gmPathState() {
+            const sel = gimbalPath(), run = gmApplied.enabled ? gmApplied.primary : null;
+            document.querySelectorAll('#gm-path button').forEach(b => {
+                const tag = b.querySelector('.gm-tag');
+                const v = b.dataset.v;
+                if (v === 'sbus') return;
+                tag.className = 'gm-tag';
+                if (run === v) { tag.textContent = v === sel ? '● ĐANG DÙNG' : '● ĐANG CHẠY'; tag.classList.add('run'); }
+                else if (v === sel) { tag.textContent = '✎ ĐANG CHỌN'; tag.classList.add('pick'); }
+                else tag.textContent = '🔒 KHÓA';
+            });
+            const other = sel === 'pwm' ? 'uart' : 'pwm';
+            // The other path's controls stay out of reach, disabled and greyed.
+            gmEl('gimbal-path-' + other).querySelectorAll('input,select,button').forEach(e => e.disabled = true);
+            gmEl('gimbal-path-' + sel).querySelectorAll('input,select,button').forEach(e => e.disabled = false);
+            gmEl('gimbal-path-' + other).classList.add('gm-lock');
+            gmEl('gimbal-path-' + sel).classList.remove('gm-lock');
+        }
+
+        function gmSummary() {
+            const path = gimbalPath();
+            let text;
+            if (path === 'pwm') {
+                const modes = { 1: 'M0', 2: 'M1', 3: 'M2' };
+                text = `PWM · ${gmGroup()} (${gmChannelValues().join(', ')}) · ${modes[gmEl('gm-mode').value]}`;
+            } else {
+                text = `UART · ${gmEl('gimbal-port').value || '—'}`;
+            }
+            gmEl('gm-summary').textContent = text;
+        }
+
+        // Only the section of the chosen control method is shown.
+        function setGimbalPath(path) {
+            gmEl('gimbal-primary').value = path;
+            gmMark('gm-path', path);
+            gmLimitsChanged();
+            if (gimbalTesting) gmLeaveLive(); // a test belongs to one path
+            gmEl('gimbal-path-uart').style.display = path === 'uart' ? '' : 'none';
+            gmEl('gimbal-path-pwm').style.display = path === 'pwm' ? '' : 'none';
+            // Roll can only be driven over UART.
+            const uart = path === 'uart';
+            gmEl('gm-roll-row').classList.toggle('na', !uart);
+            document.querySelectorAll('.gm-rdash').forEach(e => e.style.display = uart ? 'none' : '');
+            document.querySelectorAll('.gm-rin').forEach(e => e.style.display = uart ? '' : 'none');
+            gmEl('gm-rdial').style.display = uart ? '' : 'none';
+            gmEl('gm-rslider').style.display = uart ? '' : 'none';
+            document.querySelector('.gm-dials').classList.toggle('three', uart);
+            if (!uart) gmEl('gimbal-test-roll').value = 0;
+            gmUpdateTest();
+            gmSummary();
+            gmPathState();
+        }
+
+        function gmRead() {
+            return {
+                enabled: gmEl('gimbal-enabled').classList.contains('active'),
+                primary: gimbalPath(),
+                uart_port: gmEl('gimbal-port').value || undefined,
+                pwm: { group: gmGroup(), channels: gmChannelValues(), mode: Number(gmEl('gm-mode').value), sensitivity: gmSens() },
+                limits: gmLimits(),
+            };
+        }
+
+        function gmFill(cfg) {
+            gmEl('gimbal-enabled').classList.toggle('active', !!cfg.enabled);
+            gmMark('gm-group', cfg.pwm.group);
+            gmFillChannels(cfg.pwm.channels);
+            gmEl('gm-mode').value = cfg.pwm.mode;
+            gmMark('gm-sens', cfg.pwm.sensitivity);
+            gmSetLimits(cfg.limits);
+            setGimbalPath(cfg.primary);
+        }
+
+        function openGimbalSettings() {
+            openModal('gimbalModal');
+            gmSetLiveUI();
+            gmMark('gm-group', 'MAIN'); gmFillChannels([1, 2, 3, 4]); gmMark('gm-sens', 2);
+            gmSetLimits({ pitch_min: -105, pitch_max: 145, yaw_min: -160, yaw_max: 160 });
+            setGimbalPath('pwm');
+            fetch('/api/gimbal')
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.success) throw new Error(data.message);
+                    if (data.limits) gimbalHW = data.limits;
+                    gmApplied = { enabled: !!data.config.enabled, primary: data.config.primary };
+                    gmFill(data.config);
+                    showGimbalStatus(data.status);
+                    return scanGimbalPorts(data.config.uart_port);
+                })
+                .catch(err => setGimbalBox('gimbal-live', 'bad', 'Không đọc được cấu hình: ' + err.message));
+            clearInterval(gimbalTimer);
+            gimbalTimer = setInterval(refreshGimbal, 1000);
+        }
+
+        function closeGimbalSettings() {
+            clearInterval(gimbalTimer);
+            closeModal('gimbalModal');
+            // Never leave the gimbal in a test position.
+            if (gimbalTesting) gmLeaveLive();
+        }
+
+        function gimbalPX4(action) {
+            if (action === 'reboot' && !confirm('Khởi động lại flight controller?')) return;
+            const buttons = document.querySelectorAll('.gimbal-px4-btn');
+            buttons.forEach(b => b.disabled = true);
+            setGimbalBox('gimbal-px4-result', '', 'Đang làm việc với PX4, có thể mất vài giây...');
+            const icon = { ok: '✓', changed: '✓ đã đặt', differs: '≠', failed: '✗ không đặt được', missing: '? không có trên PX4', conflict: '✗ đang dùng' };
+            fetch('/api/gimbal/px4', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action, config: gmRead() }),
+            })
+                .then(r => r.json())
+                .then(res => {
+                    const lines = [res.message];
+                    (res.params || []).forEach(p => {
+                        const value = p.state === 'ok' ? `${p.want}` : `${p.have} → ${p.want}`;
+                        lines.push(`${p.name}: ${value}  ${icon[p.state] || p.state}`);
+                    });
+                    setGimbalBox('gimbal-px4-result', res.success ? 'ok' : 'bad', lines.join('\n'));
+                })
+                .catch(err => setGimbalBox('gimbal-px4-result', 'bad', err.message))
+                .finally(() => buttons.forEach(b => b.disabled = false));
+        }
+
+        function setGimbalBox(id, kind, text) {
+            const box = gmEl(id);
+            box.className = 'gm-box' + (id === 'gimbal-live' ? ' gm-banner ' : ' ') + kind;
+            box.style.display = text ? 'block' : 'none';
+            box.textContent = text;
+        }
+
+        function scanGimbalPorts(wanted) {
+            const select = gmEl('gimbal-port');
+            const keep = typeof wanted === 'string' ? wanted : select.value;
+            return fetch('/api/gimbal/ports')
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.success) throw new Error(data.message);
+                    select.replaceChildren();
+                    data.ports.forEach(p => {
+                        const text = [p.path, p.label, p.busy ? `(${p.busy})` : ''].filter(Boolean).join(' · ');
+                        const option = new Option(text, p.path);
+                        option.disabled = !!p.busy;
+                        select.add(option);
+                    });
+                    if (keep && !data.ports.some(p => p.path === keep)) {
+                        select.add(new Option(`${keep} · không tìm thấy`, keep));
+                    }
+                    if (keep) select.value = keep;
+                    gmSummary();
+                })
+                .catch(err => setGimbalBox('gimbal-live', 'bad', 'Quét cổng lỗi: ' + err.message));
+        }
+
+        function showGimbalStatus(s) {
+            const state = gmEl('gimbal-state');
+            if (s.active === 'off') {
+                state.textContent = gimbalTesting ? 'Đang test' : 'Đang tắt';
+                state.className = 'gm-state';
+                setGimbalBox('gimbal-live', '', '');
+                return;
+            }
+            const fault = s.state === 'fault';
+            state.textContent = `${s.active.toUpperCase()} · ${fault ? 'lỗi' : 'ok'}`;
+            state.className = 'gm-state ' + (fault ? 'bad' : 'good');
+            const lines = [];
+            if (fault) lines.push(`Lỗi: ${s.error}`);
+            if (s.feedback) {
+                const f = s.feedback;
+                lines.push(`Góc đo: pitch ${f.pitch.toFixed(1)}°, roll ${f.roll.toFixed(1)}°, yaw ${f.yaw.toFixed(1)}° (FW V${f.firmware})`);
+            }
+            setGimbalBox('gimbal-live', fault ? 'bad' : 'ok', lines.join('\n'));
+        }
+
+        function refreshGimbal() {
+            fetch('/api/gimbal')
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.success) return;
+                    gmApplied = { enabled: !!data.config.enabled, primary: data.config.primary };
+                    showGimbalStatus(data.status);
+                    gmPathState();
+                })
+                .catch(err => setGimbalBox('gimbal-live', 'bad', 'Mất kết nối: ' + err.message));
+        }
+
+        function testGimbal(action) {
+            const buttons = document.querySelectorAll('.gimbal-test-btn');
+            buttons.forEach(b => b.disabled = true);
+            const status = gmEl('gimbal-test-status');
+            status.textContent = 'Đang gửi lệnh, chờ 3 giây...';
+            status.style.color = '';
+            setGimbalBox('gimbal-test-result', '', '');
+            const wasTesting = gimbalTesting;
+            if (action === 'move') gimbalTesting = true;
+            fetch('/api/gimbal/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action,
+                    path: gimbalPath(),
+                    port: gmEl('gimbal-port').value,
+                    pitch: Number(gmEl('gimbal-test-pitch').value),
+                    yaw: Number(gmEl('gimbal-test-yaw').value),
+                    roll: gimbalPath() === 'uart' ? Number(gmEl('gimbal-test-roll').value) : 0,
+                }),
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.success) {
+                        gimbalTesting = wasTesting;
+                        throw new Error(data.message);
+                    }
+                    if (action === 'reset') {
+                        gimbalTesting = false;
+                        gmEl('gimbal-test-pitch').value = 0;
+                        gmEl('gimbal-test-yaw').value = 0;
+                        gmEl('gimbal-test-roll').value = 0;
+                        gmUpdateTest();
+                    }
+                    const res = data.result;
+                    let text = (action === 'reset' ? 'Đã về 0/0. ' : '') + res.message;
+                    if (res.feedback) {
+                        const f = res.feedback;
+                        text += `\nCamera: pitch ${f.pitch.toFixed(1)}°, yaw ${f.yaw.toFixed(1)}°, roll ${f.roll.toFixed(1)}°`;
+                        text += `\nĐộng cơ: pitch ${f.motor_pitch.toFixed(1)}°, yaw ${f.motor_yaw.toFixed(1)}°, roll ${f.motor_roll.toFixed(1)}°`;
+                    }
+                    status.textContent = res.ok ? '✓ Xong' : '✗ Lỗi';
+                    status.style.color = res.ok ? '#15803d' : '#dc2626';
+                    setGimbalBox('gimbal-test-result', res.ok ? 'ok' : 'bad', text);
+                })
+                .catch(err => {
+                    status.textContent = '✗ Lỗi';
+                    status.style.color = '#dc2626';
+                    setGimbalBox('gimbal-test-result', 'bad', err.message);
+                })
+                .finally(() => {
+                    buttons.forEach(b => b.disabled = false);
+                    if (action === 'reset') gmLeaving = false;
+                    gmSetLiveUI();
+                });
+        }
+
+        function saveGimbalSettings() {
+            fetch('/api/gimbal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(gmRead()),
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.success) gimbalTesting = false;
+                    alert(data.message);
+                    refreshGimbal();
+                })
+                .catch(err => alert('Lưu thất bại: ' + err.message));
         }
 
         let cameraRegistry = [];

@@ -34,6 +34,12 @@ def main() -> int:
         print("cellular.enabled=false — bỏ qua modem init")
         return 0
 
+    # Bảo vệ: USB SIM7600 (1e0e:*) không được chạy driver SIM8262/rmnet.
+    corrected = _correct_driver_for_hardware(config.driver)
+    if corrected != config.driver:
+        print(f"  ! cellular.driver={config.driver} không khớp phần cứng → dùng {corrected}")
+        config.driver = corrected
+
     driver = get_driver_for_config(config)
     print("=" * 50)
     print(f"  CELLULAR INIT — {driver.label}")
@@ -41,6 +47,32 @@ def main() -> int:
     print("=" * 50)
 
     return int(driver.connect(config) or 0)
+
+
+def _correct_driver_for_hardware(configured: str) -> str:
+    """Map driver theo phần cứng thật — tránh init SIM8262 trên modem USB QMI."""
+    has_usb_simcom = False
+    has_pcie_mhi = os.path.exists("/sys/class/net/mhi_hwip0") or os.path.exists(
+        "/dev/wwan0qmi0"
+    )
+    try:
+        for vendor in os.listdir("/sys/bus/usb/devices"):
+            vid_path = f"/sys/bus/usb/devices/{vendor}/idVendor"
+            try:
+                with open(vid_path, encoding="utf-8") as handle:
+                    if handle.read().strip().lower() == "1e0e":
+                        has_usb_simcom = True
+                        break
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+    if has_usb_simcom and not has_pcie_mhi:
+        return "sim7600_qmi"
+    if has_pcie_mhi and configured == "sim7600_qmi":
+        return "sim8262_pcie"
+    return configured
 
 
 if __name__ == "__main__":

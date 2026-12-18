@@ -19,7 +19,7 @@ DEFAULT_ADDR = 0x3C
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="SH1107 Hello")
+    parser = argparse.ArgumentParser(description="SSD1306 128x64 test")
     parser.add_argument("--bus", type=int, default=I2C_BUS)
     parser.add_argument("--addr", type=lambda x: int(x, 0), default=DEFAULT_ADDR)
     parser.add_argument("--rotate", type=int, default=0, choices=(0, 1, 2, 3))
@@ -34,13 +34,13 @@ def main() -> int:
         print(f"Không mở được LCD: {exc}", file=sys.stderr)
         return 1
 
-    img = Image.new("1", (128, 128), 0)
+    img = Image.new("1", (128, 64), 0)
     draw = ImageDraw.Draw(img)
     try:
         font = ImageFont.load_default()
     except Exception:
         font = None
-    draw.text((24, 52), "Hello", fill=255, font=font)
+    draw.text((24, 26), "SSD1306 OK", fill=255, font=font)
 
     try:
         display_image(dev, img, rotate=args.rotate)

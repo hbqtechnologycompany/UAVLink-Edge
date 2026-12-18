@@ -1,5 +1,9 @@
 #!/bin/bash
-# Bật I2C3 cho LCD SH1107 — GPIO22=SDA, GPIO23=SCL (CM5: dtoverlay=i2c3-pi5,pins_22_23)
+# SSD1306 trên GPIO22=SDA, GPIO23=SCL, /dev/i2c-3.
+# Dùng I2C PHẦN MỀM (dtoverlay=i2c-gpio): controller phần cứng I2C3 của CM5 bị khóa
+# cứng (SDA kéo thấp, chỉ reboot mới hết) khi PX4 reboot gây nhiễu. Bus bit-bang
+# không có controller để khóa nên màn hình tự hồi phục.
+# lcd.overlay: i2c-gpio (mặc định; i2c3-pi5 cũ cũng được chuyển sang i2c-gpio)
 # Gọi: setup_lcd_i2c.sh [/opt/dronebridge/config.yaml]
 set -euo pipefail
 
@@ -11,6 +15,7 @@ CONFIG="${1:-$INSTALL_DIR/config.yaml}"
 BOOT_CONFIG="/boot/firmware/config.txt"
 [ -f "$BOOT_CONFIG" ] || BOOT_CONFIG="/boot/config.txt"
 MARKER="$INSTALL_DIR/.need_lcd_reboot"
+DELAY_US=2   # nửa chu kỳ SCL ≈ 200 kHz
 TMP="${INSTALL_DIR}/.lcd_boot_config.tmp"
 
 enable_i2c_dev() {
@@ -61,9 +66,16 @@ if [ ! -f "$BOOT_CONFIG" ]; then
     exit 0
 fi
 
-OVERLAY_LINE="dtoverlay=${OVERLAY},${PINS}"
-if grep -qF "$OVERLAY_LINE" "$BOOT_CONFIG" 2>/dev/null \
-    && grep -q "# DroneBridge: LCD I2C3" "$BOOT_CONFIG" 2>/dev/null; then
+# pins_22_23 -> SDA=22, SCL=23
+SDA="${PINS#pins_}"; SDA="${SDA%%_*}"
+SCL="${PINS##*_}"
+case "$OVERLAY" in
+    i2c-gpio|i2c3-pi5|i2c3) ;;
+    *) echo "⚠️  lcd.overlay=$OVERLAY không hỗ trợ — dùng i2c-gpio"; ;;
+esac
+OVERLAY_LINE="dtoverlay=i2c-gpio,bus=${BUS},i2c_gpio_sda=${SDA},i2c_gpio_scl=${SCL},i2c_gpio_delay_us=${DELAY_US}"
+if grep -qxF "$OVERLAY_LINE" "$BOOT_CONFIG" 2>/dev/null \
+    && grep -q "# DroneBridge: LCD I2C" "$BOOT_CONFIG" 2>/dev/null; then
     echo "✅ LCD I2C boot config đã đúng — không đổi"
     rm -f "$MARKER" "$TMP"
     if [ -f "$INSTALL_DIR/.need_host_reboot" ]; then
@@ -77,7 +89,7 @@ fi
 python3 - "$BOOT_CONFIG" "$TMP" <<'PY'
 import sys
 src, dst = sys.argv[1], sys.argv[2]
-marker = "# DroneBridge: LCD I2C3"
+marker = "# DroneBridge: LCD I2C"
 out = []
 skip = False
 with open(src) as f:
@@ -87,10 +99,11 @@ with open(src) as f:
             skip = True
             continue
         if skip:
-            if s.startswith("dtoverlay=i2c3") or s.startswith("dtoverlay=i2c3-pi5"):
+            if s.startswith("dtoverlay=i2c3") or s.startswith("dtoverlay=i2c-gpio"):
                 continue
             skip = False
-        if s.startswith("dtoverlay=i2c3-pi5,pins_22_23") or s.startswith("dtoverlay=i2c3,pins_22_23"):
+        if s.startswith("dtoverlay=i2c3-pi5,pins_22_23") or s.startswith("dtoverlay=i2c3,pins_22_23") \
+                or (s.startswith("dtoverlay=i2c-gpio") and "i2c_gpio_sda=22" in s):
             continue
         out.append(s)
 while out and out[-1] == "":
@@ -103,12 +116,12 @@ cp "$BOOT_CONFIG" "${BOOT_CONFIG}.bak.$(date +%Y%m%d_%H%M%S)"
 mv "$TMP" "$BOOT_CONFIG"
 {
     echo ""
-    echo "# DroneBridge: LCD I2C3 GPIO22(SDA) GPIO23(SCL) -> /dev/i2c-${BUS}"
+    echo "# DroneBridge: LCD I2C software (i2c-gpio) GPIO${SDA}(SDA) GPIO${SCL}(SCL) -> /dev/i2c-${BUS}"
     echo "$OVERLAY_LINE"
 } >> "$BOOT_CONFIG"
 
 touch "$MARKER"
 echo "lcd" >> "$INSTALL_DIR/.need_host_reboot"
 sort -u "$INSTALL_DIR/.need_host_reboot" -o "$INSTALL_DIR/.need_host_reboot" 2>/dev/null || true
-echo "✅ LCD I2C3 overlay đã cập nhật — reboot để áp dụng"
-grep -n 'LCD I2C3\|i2c3-pi5' "$BOOT_CONFIG" | tail -4 || true
+echo "✅ LCD I2C (i2c-gpio) đã cập nhật — reboot để áp dụng"
+grep -n 'LCD I2C\|i2c-gpio\|i2c3-pi5' "$BOOT_CONFIG" | tail -4 || true

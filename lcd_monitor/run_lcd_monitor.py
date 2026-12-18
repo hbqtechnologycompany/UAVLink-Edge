@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LCD monitor SH1107 — entrypoint production (systemd /opt/dronebridge/lcd_monitor)."""
+"""SSD1306 128x64 LCD monitor — systemd entrypoint."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lcd import CM5SystemScreen, DroneScreen, collect_live, display_image, open_display
+from lcd import CM5SystemScreen, CM5ResourceScreen, DroneScreen, collect_live, display_image, open_display
 
 _running = True
 _LOCK_FP = None
@@ -81,16 +81,20 @@ def main() -> int:
     except Exception:
         pass
 
-    parser = argparse.ArgumentParser(description="SH1107 live dashboard")
+    parser = argparse.ArgumentParser(description="SSD1306 128x64 live dashboard")
     parser.add_argument("--install-dir", default=install_dir)
     parser.add_argument("--bus", type=int, default=int(lcd_cfg.get("bus", os.environ.get("LCD_I2C_BUS", 3))))
     parser.add_argument("--addr", type=lambda x: int(x, 0), default=int(lcd_cfg.get("address", 0x3C)))
     parser.add_argument("--interval", type=float, default=float(lcd_cfg.get("interval", 1.0)))
     parser.add_argument("--hold", type=float, default=float(lcd_cfg.get("screen_hold", 5.0)))
-    parser.add_argument("--screen", choices=("alt", "cm5", "drone"), default=lcd_cfg.get("screen", "alt"))
+    parser.add_argument("--screen", choices=("alt", "cm5", "resources", "drone"), default=lcd_cfg.get("screen", "alt"))
     parser.add_argument("--rotate", type=int, default=0, choices=(0, 1, 2, 3))
     parser.add_argument("--page-mode", action="store_true")
     args = parser.parse_args()
+
+    if not lcd_cfg.get("enabled", True):
+        print("LCD đã tắt trong config.yaml", file=sys.stderr)
+        return 0
 
     _acquire_singleton_lock(args.install_dir)
 
@@ -104,8 +108,9 @@ def main() -> int:
         return 1
 
     cm5 = CM5SystemScreen()
+    resources = CM5ResourceScreen()
     drone = DroneScreen()
-    show_cm5 = args.screen != "drone"
+    show_overview = True
     last_switch = time.time()
     boot_epoch: float | None = None
 
@@ -120,11 +125,13 @@ def main() -> int:
 
             if args.screen == "alt":
                 if time.time() - last_switch >= args.hold:
-                    show_cm5 = not show_cm5
+                    show_overview = not show_overview
                     last_switch = time.time()
-                frame = cm5.render(state) if show_cm5 else drone.render(state)
+                frame = cm5.render(state) if show_overview else resources.render(state)
             elif args.screen == "cm5":
                 frame = cm5.render(state)
+            elif args.screen == "resources":
+                frame = resources.render(state)
             else:
                 frame = drone.render(state)
 

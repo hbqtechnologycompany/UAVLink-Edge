@@ -12,15 +12,39 @@ import (
 	"DroneBridge/config"
 	"DroneBridge/forwarder"
 	"DroneBridge/logger"
+	"DroneBridge/metrics"
 	"DroneBridge/network"
 	"DroneBridge/vpn"
 	"DroneBridge/web"
 )
 
+func publishVPNStatus(vpnMgr *vpn.Manager) {
+	if metrics.Global == nil {
+		return
+	}
+	if vpnMgr == nil || !vpnMgr.IsRunning() {
+		metrics.Global.SetVPNStatus("OFF", "")
+		return
+	}
+
+	state := "WAIT"
+	age, handshook := vpnMgr.HandshakeAge()
+	if handshook {
+		state = "UP"
+		if age > vpnHandshakeStale {
+			state = "STALE"
+		}
+	} else if time.Since(vpnMgr.StartedAt()) > vpnFirstHandshakeGrace {
+		state = "NO HS"
+	}
+	metrics.Global.SetVPNStatus(state, vpnMgr.GetAssignedIP())
+}
+
 // startVPNAfterAuth follows QCC / STARTUP_FLOW: TCP auth session first, then 0xB0
 // provision (updates WG peer endpoint on uplink change), then bring up userspace WG.
 func startVPNAfterAuth(authClient *auth.Client, vpnMgr *vpn.Manager) error {
 	if vpnMgr == nil {
+		publishVPNStatus(nil)
 		return nil
 	}
 	vpnStartMu.Lock()
@@ -33,10 +57,13 @@ func startVPNAfterAuth(authClient *auth.Client, vpnMgr *vpn.Manager) error {
 
 	if vpnMgr.IsRunning() {
 		vpnMgr.Stop()
+		publishVPNStatus(vpnMgr)
 	}
 	if err := vpnMgr.Start(); err != nil {
+		publishVPNStatus(vpnMgr)
 		return err
 	}
+	publishVPNStatus(vpnMgr)
 	logger.Info("[VPN] ✅ WireGuard tunnel up (assigned %s)", vpnMgr.GetAssignedIP())
 	return nil
 }

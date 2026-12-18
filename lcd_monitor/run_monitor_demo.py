@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lcd import (
     CM5SystemScreen,
+    CM5ResourceScreen,
     DroneScreen,
     collect_cm5,
     collect_live,
@@ -30,12 +31,12 @@ def _stop(*_args) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="SH1107 monitor demo")
+    parser = argparse.ArgumentParser(description="SSD1306 128x64 monitor demo")
     parser.add_argument("--bus", type=int, default=3)
     parser.add_argument("--addr", type=lambda x: int(x, 0), default=0x3C)
     parser.add_argument("--interval", type=float, default=1.0)
     parser.add_argument("--hold", type=float, default=5.0)
-    parser.add_argument("--screen", choices=("alt", "cm5", "drone"), default="alt")
+    parser.add_argument("--screen", choices=("alt", "cm5", "resources", "drone"), default="alt")
     parser.add_argument("--rotate", type=int, default=0, choices=(0, 1, 2, 3))
     parser.add_argument("--page-mode", action="store_true")
     parser.add_argument("--once", action="store_true")
@@ -44,8 +45,10 @@ def main() -> int:
     args = parser.parse_args()
 
     cm5 = CM5SystemScreen()
+    resources = CM5ResourceScreen()
     drone = DroneScreen()
     boot = time.time() - max(1, __import__("lcd.collector", fromlist=["uptime_seconds"]).uptime_seconds())
+    tick = 0
 
     def state():
         if args.live:
@@ -56,11 +59,11 @@ def main() -> int:
         s = state()
         out = Path.cwd() if str(args.preview) == "." else Path(args.preview)
         out.mkdir(parents=True, exist_ok=True)
-        p1, p2 = out / "monitor_cm5.png", out / "monitor_drone.png"
+        p1, p2 = out / "monitor_cm5.png", out / "monitor_resources.png"
         cm5.render(s).save(p1)
-        drone.render(s).save(p2)
-        print(f"CM5:   {p1.resolve()}")
-        print(f"Drone: {p2.resolve()}")
+        resources.render(s).save(p2)
+        print(f"Overview: {p1.resolve()}")
+        print(f"Resources: {p2.resolve()}")
         return 0
 
     signal.signal(signal.SIGINT, _stop)
@@ -72,20 +75,21 @@ def main() -> int:
         print(f"Không mở được LCD: {exc}", file=sys.stderr)
         return 1
 
-    show_cm5 = args.screen != "drone"
+    show_overview = True
     last_switch = time.time()
-    tick = 0
 
     try:
         while _running:
             s = state()
             if args.screen == "alt":
                 if time.time() - last_switch >= args.hold:
-                    show_cm5 = not show_cm5
+                    show_overview = not show_overview
                     last_switch = time.time()
-                frame = cm5.render(s) if show_cm5 else drone.render(s)
+                frame = cm5.render(s) if show_overview else resources.render(s)
             elif args.screen == "cm5":
                 frame = cm5.render(s)
+            elif args.screen == "resources":
+                frame = resources.render(s)
             else:
                 frame = drone.render(s)
             display_image(dev, frame, rotate=args.rotate)

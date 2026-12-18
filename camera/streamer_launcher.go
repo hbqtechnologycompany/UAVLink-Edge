@@ -180,6 +180,7 @@ func SyncStreamerConfigFiles(cfg *config.Config) error {
 			MemoryProfileApplied:     memProf.Applied,
 			StreamRole:               memProf.StreamRole,
 			PhysicalCameraID:         stream.CameraID,
+			LibcameraIndex:           libcameraIndexForPort(stream.CameraID),
 		}
 
 		name := streamConfigFilename(stream.CameraID)
@@ -388,6 +389,21 @@ func enabledStreamsSorted(cfg *config.Config) []config.CameraStreamConfig {
 		return out[i].CameraID < out[j].CameraID
 	})
 	return out
+}
+
+// libcameraIndexForPort returns the live libcamera index for cam0/cam1, or nil if missing.
+func libcameraIndexForPort(cameraID int) *int {
+	result, err := ScanLive(false)
+	if err != nil || result == nil {
+		return nil
+	}
+	portName := fmt.Sprintf("cam%d", cameraID)
+	ps, ok := result.Ports[portName]
+	if !ok || ps.LibcameraIndex == nil || ps.Status != "ok" {
+		return nil
+	}
+	idx := *ps.LibcameraIndex
+	return &idx
 }
 
 // filterStreamsWithSensors drops enabled streams whose CSI port has no connected sensor (I-8).

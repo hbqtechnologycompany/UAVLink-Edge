@@ -3,6 +3,7 @@
 # UART2 → /dev/ttyAMA2: TX GPIO4, RX GPIO5, CTS GPIO6, RTS GPIO7
 # UART3 → /dev/ttyAMA3: TX GPIO8, RX GPIO9, CTS GPIO10, RTS GPIO11
 # Cả hai 1500000 8N1. Flow control phần cứng tắt (termios không bật CRTSCTS).
+# UART4 → /dev/ttyAMA4: TX GPIO12, RX GPIO13 — gimbal C-20T (giao thức riêng, 115200 8N1).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -15,6 +16,7 @@ MARKER="$INSTALL_DIR/.need_host_reboot"
 BLOCK_MARK="# DroneBridge: MAVLink UART2/UART3 4-wire"
 LINE2="dtoverlay=uart2-pi5,ctsrts"
 LINE3="dtoverlay=uart3-pi5,ctsrts"
+LINE4="dtoverlay=uart4-pi5"
 
 if [ ! -f "$BOOT_CONFIG" ]; then
     echo "Không thấy boot config — bỏ qua UART"
@@ -22,14 +24,14 @@ if [ ! -f "$BOOT_CONFIG" ]; then
 fi
 
 config_ok=0
-if grep -qxF "$LINE2" "$BOOT_CONFIG" && grep -qxF "$LINE3" "$BOOT_CONFIG"; then
+if grep -qxF "$LINE2" "$BOOT_CONFIG" && grep -qxF "$LINE3" "$BOOT_CONFIG" && grep -qxF "$LINE4" "$BOOT_CONFIG"; then
     config_ok=1
 fi
 
 if [ "$config_ok" != 1 ]; then
-    python3 - "$BOOT_CONFIG" "$BLOCK_MARK" "$LINE2" "$LINE3" <<'PY'
+    python3 - "$BOOT_CONFIG" "$BLOCK_MARK" "$LINE2" "$LINE3" "$LINE4" <<'PY'
 import os, sys
-path, marker, line2, line3 = sys.argv[1:]
+path, marker, line2, line3, line4 = sys.argv[1:]
 with open(path) as f:
     lines = [ln.rstrip("\n") for ln in f]
 kept = []
@@ -39,15 +41,15 @@ for s in lines:
         skip = True
         continue
     if skip:
-        if s.startswith("dtoverlay=uart2") or s.startswith("dtoverlay=uart3"):
+        if s.startswith("dtoverlay=uart2") or s.startswith("dtoverlay=uart3") or s.startswith("dtoverlay=uart4"):
             continue
         skip = False
-    if s.startswith("dtoverlay=uart2") or s.startswith("dtoverlay=uart3"):
+    if s.startswith("dtoverlay=uart2") or s.startswith("dtoverlay=uart3") or s.startswith("dtoverlay=uart4"):
         continue
     kept.append(s)
 while kept and kept[-1] == "":
     kept.pop()
-text = "\n".join(kept + ["", marker, line2, line3]) + "\n"
+text = "\n".join(kept + ["", marker, line2, line3, line4]) + "\n"
 bak = path + ".bak.uart"
 if not os.path.exists(bak):
     with open(path) as src, open(bak, "w") as dst:
@@ -56,7 +58,7 @@ tmp = path + ".dronebridge-uart.tmp"
 with open(tmp, "w") as f:
     f.write(text)
 os.replace(tmp, path)
-print("boot config: UART2/UART3 4 chân (TX RX CTS RTS)")
+print("boot config: UART2/UART3 4 chân (TX RX CTS RTS) + UART4 gimbal")
 PY
 fi
 
@@ -83,6 +85,17 @@ ok2=0
 ok3=0
 apply_runtime uart2-pi5 /dev/ttyAMA2 && ok2=1 || true
 apply_runtime uart3-pi5 /dev/ttyAMA3 && ok3=1 || true
+
+# UART4 cho gimbal (không ảnh hưởng cờ reboot của MAVLink)
+if [ ! -e /dev/ttyAMA4 ]; then
+    dtoverlay uart4-pi5 >/dev/null 2>&1 || true
+    sleep 0.3
+fi
+if [ -e /dev/ttyAMA4 ]; then
+    echo "✅ /dev/ttyAMA4 (uart4-pi5, gimbal GPIO12/13)"
+else
+    echo "⚠️  Chưa có /dev/ttyAMA4 — reboot để kernel nạp uart4-pi5"
+fi
 
 mkdir -p "$INSTALL_DIR"
 if [ "$ok2" = 1 ] && [ "$ok3" = 1 ]; then

@@ -19,7 +19,7 @@ auth:
     session_heartbeat_frequency: 1
 cellular:
     enabled: true
-    driver: sim8262_pcie
+    driver: sim7600_qmi
     iface: wwan0
     apn: ""
     qmi_dev: ""
@@ -45,7 +45,9 @@ network:
     link_loss_timeout_ms: 2000
     eth_recover_heartbeats: 2
     mode: prefer_4g
-    cloud_wifi_fallback: false
+    # true = khi 4G không tới được server auth thì cloud đi WiFi.
+    # WiFi admin (SSH/dashboard) luôn song song — prefer_4g không được tắt WiFi.
+    cloud_wifi_fallback: true
     # Gửi GPS_RAW_INT để pilot đếm vệ tinh. lat/lon/alt trong bản tin được thay bằng GLOBAL_POSITION_INT (EKF).
     forward_gps_raw_int: true
     fallback_delay: 300
@@ -156,7 +158,7 @@ landing:
 lcd:
     enabled: true
     auto_setup: true
-    overlay: i2c3-pi5
+    overlay: i2c-gpio
     pins: pins_22_23
     bus: 3
     address: 60

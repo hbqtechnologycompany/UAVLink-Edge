@@ -8,6 +8,10 @@ Trách nhiệm (3 mặt phẳng — xem docs/INTERFACE_POLICY.md):
   - wwan0 : Cloud uplink (auth/VPN/MAVLink server) — table 100 dronebridge + fwmark
   - Monitor 4G/WiFi và trigger reinit 4G qua systemd khi cần
 
+Nguyên tắc:
+  - WiFi và 4G kết nối SONG SONG — prefer_4g không được tắt/cắt WiFi.
+  - network.mode chỉ chọn đường CLOUD (table 100) lên server auth/VPN.
+
 Yêu cầu:
   - /etc/iproute2/rt_tables phải có dòng "100 dronebridge"
   - setup_pbr.sh phải chạy trước (qua ExecStartPre trong systemd)
@@ -134,7 +138,10 @@ def load_fallback_delay() -> int:
 
 
 def load_cloud_wifi_fallback() -> bool:
-    """Cho phép table 100 fallback sang wlan0 khi 4G down (default: true)."""
+    """
+    Cho phép table 100 (cloud/auth) fallback sang wlan0 khi 4G không lên được server.
+    Default: true — prefer_4g chỉ ưu tiên đường cloud, KHÔNG được tắt/cắt WiFi admin.
+    """
     env = os.getenv("DRONEBRIDGE_CLOUD_WIFI_FALLBACK")
     if env is not None:
         return env.strip().lower() not in ("0", "false", "no", "off")
@@ -273,14 +280,15 @@ class NetworkMonitor:
         self._last_mavlink_sample_ts = None
         self._wwan_probe_mode = "INIT"
         self._4g_down_since = 0.0
+        self._had_4g_ok = False
         self._main_default_iface = "wlan0"
         os.makedirs(os.path.dirname(STATUS_FILE), exist_ok=True)
         os.makedirs(LOG_DIR, exist_ok=True)
 
     def _resolve_pbr_target(self, network_mode: str, wwan_ok: bool, wlan_ok: bool, force_4g_only: bool) -> tuple[str, str]:
         """
-        Chọn interface cho table 100 — theo SYSTEM_ARCHITECTURE.md §5.2.
-        Go app KHÔNG quyết định interface; chỉ đọc network_status.json.
+        Chọn interface CLOUD (table 100) thôi — không đụng kết nối WiFi admin.
+        prefer_4g: 4G tới được auth → wwan0; không tới được → WiFi (nếu fallback bật).
         """
         if network_mode == "wifi_only":
             return "wlan0", "WIFI_ONLY"
@@ -289,13 +297,15 @@ class NetworkMonitor:
 
         if wwan_ok:
             self._4g_down_since = 0
+            self._had_4g_ok = True
             return "wwan0", "4G_PROBE_OK"
 
         now = time.time()
         if not self._4g_down_since:
             self._4g_down_since = now
         elapsed = now - self._4g_down_since
-        delay = load_fallback_delay()
+        # Chỉ trì hoãn fallback khi 4G từng OK (tránh flap). Lần đầu không tới auth → WiFi ngay.
+        delay = load_fallback_delay() if self._had_4g_ok else 0
 
         if elapsed <= delay:
             return "wwan0", "4G_WAITING"
@@ -673,33 +683,57 @@ class NetworkMonitor:
 
     def ensure_system_default_route(self, wwan_ok: bool, network_mode: str = "prefer_4g") -> str:
         """
-        Main table default LUÔN giữ wlan0 — SSH/admin không bị cắt khi 4G/5G active.
-        Cloud uplink (auth/VPN/MAVLink) chỉ đi table 100 + fwmark, không đổi main default.
+        Main table = mặt phẳng admin. WiFi và 4G kết nối song song.
+        prefer_4g / 4g_only chỉ chọn cloud (table 100), KHÔNG được:
+          - tắt wlan0
+          - thay default hệ thống bằng wwan0
         """
-        # Gỡ default lạ trên wwan0 do qmi_connect.sh hoặc phiên cũ để lại
+        # Gỡ mọi default trên main qua wwan0 (script cũ) — không đụng wlan0.
         run_root(["ip", "route", "del", "default", "dev", "wwan0"], timeout=3)
+        _, main_def, _ = run(["ip", "route", "show", "default"])
+        for line in (main_def or "").splitlines():
+            if not line.strip().startswith("default") or "dev wwan0" not in line:
+                continue
+            m_via = re.search(r"via\s+(\d+\.\d+\.\d+\.\d+)", line)
+            if m_via:
+                run_root(
+                    ["ip", "route", "del", "default", "via", m_via.group(1), "dev", "wwan0"],
+                    timeout=3,
+                )
+            else:
+                run_root(["ip", "route", "del", "default", "dev", "wwan0"], timeout=3)
         self.ensure_system_wifi_route()
         return "wlan0"
 
     # ── System WiFi route (SSH) ──────────────────────────────────────────────
     def ensure_system_wifi_route(self):
         """
-        Đảm bảo default route hệ thống (main table) LUÔN trỏ vào wlan0.
-        Đây là route dùng cho SSH và các ứng dụng hệ thống khác.
-        KHÔNG BAO GIỜ xóa route này.
+        Giữ default main trên wlan0 khi WiFi đang có IP.
+        Không bao giờ xóa route WiFi. Không ép WiFi down vì prefer_4g.
         """
+        wlan_ip = self.get_iface_ip("wlan0")
+        if not wlan_ip:
+            # WiFi chưa lên — không bịa gateway, cũng không đụng radio.
+            return
+
         _, out, _ = run(["ip", "route", "show", "default", "dev", "wlan0"])
         if "default" in out:
-            return  # Đã có, không cần làm gì
+            return
 
         gw = self.get_wifi_gateway()
         if not gw:
-            log.warning("[SYS_ROUTE] Chưa tìm được WiFi gateway để restore system route")
+            log.warning(
+                f"[SYS_ROUTE] wlan0 có IP {wlan_ip} nhưng chưa có gateway — "
+                "chờ NetworkManager (không fallback sang wwan0 trên main)"
+            )
             return
 
-        rc, _, err = run_root(["ip", "route", "add", "default", "via", gw, "dev", "wlan0"])
+        # metric 600 khớp NM WiFi; không tranh với đường khác trên main.
+        rc, _, err = run_root([
+            "ip", "route", "replace", "default", "via", gw, "dev", "wlan0", "metric", "600",
+        ])
         if rc == 0:
-            log.info(f"[SYS_ROUTE] ✅ Restored system WiFi default route via {gw} (SSH OK)")
+            log.info(f"[SYS_ROUTE] Restored WiFi default via {gw} metric 600 (admin/SSH)")
         else:
             log.warning(f"[SYS_ROUTE] Không restore được WiFi route: {err}")
 
@@ -979,21 +1013,25 @@ class NetworkMonitor:
             )
             return
 
-        # 4G usable check:
-        # 1) ưu tiên ICMP ping trực tiếp qua wwan0
-        # 2) fallback TCP probe (auth host) khi carrier chặn ICMP
-        wwan_ping_ok = bool(wwan_ip) and self.ping_via("wwan0", count=1)
-        wwan_tcp_ok = False
-        if bool(wwan_ip) and not wwan_ping_ok:
-            wwan_tcp_ok = self.tcp_probe_via_wwan(wwan_ip)
-        wwan_ok = wwan_ping_ok or wwan_tcp_ok
-        if wwan_ping_ok:
-            self._wwan_probe_mode = "PING_OK"
-        elif wwan_tcp_ok:
+        # 4G "đủ để lên server": ưu tiên TCP tới auth host (đúng việc đăng ký pilot).
+        # Ping 8.8.8.8 chỉ là tín hiệu phụ — ping Google ≠ tới được pilot.
+        wwan_tcp_ok = bool(wwan_ip) and self.tcp_probe_via_wwan(wwan_ip)
+        wwan_ping_ok = False
+        if bool(wwan_ip) and not wwan_tcp_ok:
+            wwan_ping_ok = self.ping_via("wwan0", count=1)
+        # prefer_4g: chỉ coi 4G OK khi tới được auth (hoặc 4g_only thì chấp nhận ping).
+        if force_4g_only or network_mode == "4g_only":
+            wwan_ok = wwan_tcp_ok or wwan_ping_ok
+        else:
+            wwan_ok = wwan_tcp_ok
+        if wwan_tcp_ok:
             self._wwan_probe_mode = "TCP_OK"
+        elif wwan_ping_ok:
+            self._wwan_probe_mode = "PING_ONLY"
         else:
             self._wwan_probe_mode = "FAIL"
 
+        # WiFi admin luôn được giữ sống; probe chỉ để biết có dùng được cho cloud fallback.
         wlan_ok = (
             bool(wlan_ip)
             and not wlan_radio_blocked()

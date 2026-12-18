@@ -434,7 +434,8 @@
                 Module Cellular (phần cứng)
             </div>
             <p style="color: var(--text-secondary); font-size: 0.875rem; margin-bottom: 1rem;">
-                Chọn driver cho module 4G hoặc 5G trên CM5. Đổi module sẽ khởi động lại modem (khoảng 1–2 phút).
+                Chọn driver khớp module gắn trên CM5. Option mờ = phần cứng không có trên máy.
+                Đổi module sẽ khởi động lại modem (khoảng 1–2 phút).
             </p>
 
             <div class="priority-selector">
@@ -631,6 +632,8 @@
             setInterval(updateConnectionStatus, 2000);
         };
 
+        let cellularHardware = { sim7600_qmi: true, sim8262_pcie: false };
+
         function loadCellularModule() {
             fetch('/api/network/cellular/module')
                 .then(response => response.json())
@@ -638,6 +641,12 @@
                     if (!data || data.success === false) {
                         document.getElementById('cellularModuleStatus').textContent = 'Không đọc được cấu hình module';
                         return;
+                    }
+                    cellularHardware = data.hardware || cellularHardware;
+                    if (Array.isArray(data.drivers)) {
+                        data.drivers.forEach(d => {
+                            if (d && d.id) cellularHardware[d.id] = !!d.available;
+                        });
                     }
                     currentCellularDriver = data.driver || 'sim7600_qmi';
                     highlightCellularModule(currentCellularDriver);
@@ -656,9 +665,13 @@
         function highlightCellularModule(driver) {
             ['sim7600_qmi', 'sim8262_pcie'].forEach(id => {
                 const el = document.getElementById('module-' + id);
-                if (el) {
-                    el.classList.toggle('active', id === driver);
-                }
+                if (!el) return;
+                el.classList.toggle('active', id === driver);
+                const available = cellularHardware[id] !== false;
+                el.classList.toggle('disabled', !available);
+                el.style.opacity = available ? '' : '0.45';
+                el.style.cursor = available ? 'pointer' : 'not-allowed';
+                el.title = available ? '' : 'Module này không gắn trên máy';
             });
         }
 
@@ -668,8 +681,13 @@
             const radio = data.radio_access || (gen >= 5 ? 'NR' : 'LTE');
             const ready = data.modem_ready === true ? 'sẵn sàng' : 'chưa active';
             const ip = data.modem_ip || data.cellular_link?.ip || '—';
+            const hw = data.hardware || cellularHardware;
+            const present = [];
+            if (hw.sim7600_qmi) present.push('SIM7600');
+            if (hw.sim8262_pcie) present.push('SIM8262');
+            const hwText = present.length ? present.join(' + ') : 'không phát hiện modem';
             line.textContent =
-                `Đang dùng: ${data.driver_label || data.driver} | ${gen}G/${radio} | Modem ${ready} | IP: ${ip}`;
+                `Đang dùng: ${data.driver_label || data.driver} | ${gen}G/${radio} | Modem ${ready} | IP: ${ip} | Phần cứng: ${hwText}`;
         }
 
         function selectCellularModule(driver) {
@@ -682,6 +700,16 @@
                 sim8262_pcie: 'SIM8262-E 5G PCIe'
             };
             const label = labels[driver] || driver;
+            if (cellularHardware[driver] === false) {
+                highlightCellularModule(currentCellularDriver);
+                showNotification(
+                    driver === 'sim8262_pcie'
+                        ? '✗ Máy này không có SIM8262 PCIe — đang dùng SIM7600 USB'
+                        : `✗ Không phát hiện ${label} trên phần cứng`,
+                    true
+                );
+                return;
+            }
             if (!confirm(`Chuyển sang module ${label}?\n\nModem sẽ khởi động lại — uplink có thể gián đoạn 1–2 phút.`)) {
                 highlightCellularModule(currentCellularDriver);
                 return;
@@ -696,11 +724,12 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ driver: driver })
             })
-                .then(response => response.json())
-                .then(data => {
+                .then(response => response.json().then(data => ({ ok: response.ok, data })))
+                .then(({ ok, data }) => {
                     cellularModuleApplying = false;
-                    if (data.success !== false) {
+                    if (ok && data.success !== false) {
                         currentCellularDriver = data.driver || driver;
+                        if (data.hardware) cellularHardware = data.hardware;
                         highlightCellularModule(currentCellularDriver);
                         updateCellularModuleStatus(data);
                         document.getElementById('sim8262RatRow').style.display =

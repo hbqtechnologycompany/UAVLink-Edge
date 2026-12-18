@@ -1,0 +1,26 @@
+[Unit]
+Description=CM5 + PX4 SSD1306 OLED status display
+After=dronebridge.service
+Conflicts=dronebridge-lcd-monitor.service
+ConditionPathExists=/opt/dronebridge/lcd_monitor/cm5_px4_oled.py
+ConditionPathExists=/dev/i2c-3
+
+[Service]
+Type=simple
+User=cm5drone6425
+Group=cm5drone6425
+SupplementaryGroups=i2c dialout gpio
+WorkingDirectory=/opt/dronebridge/lcd_monitor
+Environment=OLED_BUS=3
+Environment=OLED_ADDRESS=0x3C
+Environment=OLED_I2C_HZ=400000
+Environment=OLED_SOURCE=bridge
+Environment=DRONEBRIDGE_API=http://127.0.0.1:8080
+Environment=OLED_AUTO_CYCLE=10
+ExecStart=/opt/dronebridge/oled-venv/bin/python /opt/dronebridge/lcd_monitor/cm5_px4_oled.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

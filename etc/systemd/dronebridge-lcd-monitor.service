@@ -1,0 +1,19 @@
+[Unit]
+Description=DroneBridge SSD1306 128x64 LCD monitor
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/dronebridge/lcd_monitor/run_lcd_monitor.py
+
+[Service]
+Type=simple
+User=cm5drone6425
+Group=cm5drone6425
+SupplementaryGroups=i2c
+Environment=DRONEBRIDGE_INSTALL_DIR=/opt/dronebridge
+ExecStart=/usr/bin/python3 /opt/dronebridge/lcd_monitor/run_lcd_monitor.py --screen alt --hold 3
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

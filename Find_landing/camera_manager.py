@@ -79,6 +79,35 @@ class CameraManager:
             
             return self.cameras[camera_id]
     
+    # CM5 dual-CSI: logical cam0/cam1 → I2C bus used by dtoverlay (detect.go i2cToPort).
+    _PORT_I2C = {0: "88000", 1: "70000"}
+
+    @classmethod
+    def _resolve_libcamera_index(cls, camera_id, config, available_cameras):
+        """Map logical stream camera_id (port) → Picamera2/libcamera index.
+
+        UI/config use cam0=J30 / cam1=J29. When only one sensor is plugged,
+        libcamera always enumerates it as index 0 — never use camera_id as the
+        Picamera2 index unless it matches an actual sensor.
+        """
+        cfg = config or {}
+        if cfg.get("libcamera_index") is not None:
+            return int(cfg["libcamera_index"])
+
+        want_i2c = cls._PORT_I2C.get(int(camera_id))
+        if want_i2c:
+            for i, info in enumerate(available_cameras):
+                cam_path = str(info.get("Id") or info.get("id") or "")
+                if f"i2c@{want_i2c}" in cam_path:
+                    print(f" Camera {camera_id}: libcamera index {i} via i2c@{want_i2c}")
+                    return i
+
+        if len(available_cameras) == 1:
+            print(f" Camera {camera_id}: only one sensor — using libcamera index 0")
+            return 0
+
+        return int(camera_id)
+
     def _initialize_camera(self, camera_id, config=None):
 
         available_cameras = []
@@ -91,15 +120,14 @@ class CameraManager:
                 print(f"✗ No cameras detected on system — trying USB/OpenCV fallback")
                 return self._initialize_usb_fallback(camera_id, config)
 
-            if camera_id >= len(available_cameras):
-                print(f"✗ Camera {camera_id} not found. Available cameras: {len(available_cameras)}")
-                print(f"   Available camera indices: 0-{len(available_cameras)-1}")
-                # Try USB/OpenCV fallback when requested index is out of range
+            lib_idx = self._resolve_libcamera_index(camera_id, config, available_cameras)
+            if lib_idx < 0 or lib_idx >= len(available_cameras):
+                print(f"✗ Camera {camera_id} → libcamera index {lib_idx} not found. "
+                      f"Available: {len(available_cameras)} (0-{len(available_cameras)-1})")
+                # Only fall back to USB when this port has no CSI match
                 return self._initialize_usb_fallback(camera_id, config)
-            
-            selected_info = available_cameras[camera_id] if camera_id < len(available_cameras) else {}
 
-            lib_idx = int((config or {}).get('libcamera_index', camera_id))
+            selected_info = available_cameras[lib_idx] if lib_idx < len(available_cameras) else {}
             camera = Picamera2(lib_idx)
             
             
@@ -110,10 +138,10 @@ class CameraManager:
             
             if config:
                 default_config.update(config)
+            default_config['libcamera_index'] = lib_idx
 
             picam_format = self._picam_format(default_config.get('format', 'RGB888'))
             target_w, target_h = int(default_config['size'][0]), int(default_config['size'][1])
-            lib_idx = int(default_config.get('libcamera_index', camera_id))
 
             main_cfg = {
                 "format": picam_format,
@@ -177,14 +205,21 @@ class CameraManager:
             config['has_lores'] = bool(lores_cfg)
             self.camera_configs[camera_id] = config
             
-            print(f"✓ Camera {camera_id} initialized successfully (capture: {actual_format}, ui: {config['format']})")
+            print(f"✓ Camera {camera_id} initialized successfully "
+                  f"(libcamera={lib_idx}, capture: {actual_format}, ui: {config['format']})")
             return camera
             
         except Exception as e:
             print(f"✗ Error initializing camera {camera_id}: {e}")
-            if available_cameras and camera_id < len(available_cameras):
-                print(f"✗ CSI camera {camera_id} không mở được. Không dò cổng USB.")
-                return None
+            # CSI sensor was present for this port — do not probe random /dev/video*
+            if available_cameras:
+                try:
+                    lib_idx = self._resolve_libcamera_index(camera_id, config, available_cameras)
+                    if 0 <= lib_idx < len(available_cameras):
+                        print(f"✗ CSI camera {camera_id} (libcamera {lib_idx}) không mở được. Không dò cổng USB.")
+                        return None
+                except Exception:
+                    pass
             return self._initialize_usb_fallback(camera_id, config)
 
     @staticmethod

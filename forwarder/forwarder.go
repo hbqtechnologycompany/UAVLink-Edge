@@ -17,6 +17,7 @@ import (
 
 	"DroneBridge/auth"
 	"DroneBridge/config"
+	"DroneBridge/gimbal"
 	"DroneBridge/logger"
 	"DroneBridge/mavlink_custom"
 	"DroneBridge/metrics"
@@ -229,6 +230,8 @@ type Forwarder struct {
 	// senderNode lifecycle management
 	senderMu        sync.RWMutex  // Protects f.senderNode pointer access
 	senderRebuildCh chan struct{} // Signals receiveFromServer to re-subscribe after rebuild
+	senderCloseMu   sync.Mutex
+	closedSender    *gomavlib.Node // last sender closed; Node.Close panics if called twice
 }
 
 func formatTopMsgIDs(stats map[uint32]uint64, limit int) string {
@@ -663,8 +666,7 @@ func WaitForListenerHeartbeat(node *gomavlib.Node, timeout time.Duration) (sysID
 				continue
 			}
 			sid := frame.SystemID()
-			if sid == 255 {
-				logger.Debug("[REJECT] Ignoring simulator/GCS heartbeat (SysID: 255)")
+			if _, isHB := frame.Message().(*common.MessageHeartbeat); !isHB || !isAutopilotSource(sid, frame.ComponentID()) {
 				continue
 			}
 			logger.Info("[PIXHAWK_CONNECTED] ✅ First heartbeat received from Pixhawk (SysID: %d)", sid)
@@ -791,7 +793,7 @@ func NewWithVPN(cfg *config.Config, authClient *auth.Client, listenerNode *gomav
 
 			// Close existing sender node before recreating
 			if fwd.senderNode != nil {
-				fwd.senderNode.Close()
+				fwd.closeSenderNode(fwd.senderNode)
 			}
 
 			// Determine OutSystemID again (use Pixhawk ID or default)
@@ -941,6 +943,11 @@ func (f *Forwarder) Start() error {
 	go f.receiveAndForward()
 	go f.receiveFromServer()
 	startPX4LinkSupervisor(f.listenerNode, f.cfg, f.stopCh)
+	if f.cfg != nil {
+		if err := gimbal.Default.Configure(f.cfg.Gimbal); err != nil {
+			logger.Warn("[GIMBAL] disabled, invalid config: %v", err)
+		}
+	}
 
 	if f.cfg != nil && f.cfg.Auth.SessionHeartbeatFrequency > 0 {
 		go f.sendMavlinkKeepAlive() // Start this BEFORE waiting for udpHeartbeatSent
@@ -971,6 +978,7 @@ func (f *Forwarder) Start() error {
 // Stop stops the forwarder
 func (f *Forwarder) Stop() {
 	logger.Info("Stopping forwarder...")
+	gimbal.Default.Close()
 	close(f.stopCh)
 
 	// Stop authentication client
@@ -979,7 +987,7 @@ func (f *Forwarder) Stop() {
 	}
 
 	f.listenerNode.Close()
-	f.senderNode.Close()
+	f.closeSenderNode(f.senderNode)
 	logger.Info("Forwarder stopped")
 }
 
@@ -1068,10 +1076,16 @@ func (f *Forwarder) receiveAndForward() {
 				}
 
 				// Log specific message types at INFO level (reduced frequency)
+				// Vehicle state comes from the autopilot only. Gimbals, cameras and other
+				// components share its system ID; their frames are still forwarded below.
+				fromAutopilot := isAutopilotSource(sysID, compID)
+				if fromAutopilot {
+					gimbal.Default.ObservePX4(msg)
+				}
 				switch m := msg.(type) {
 				case *common.MessageHeartbeat:
 					// Signal on first heartbeat from REAL Pixhawk ONLY (reject SysID 255 = Simulator)
-					if sysID != 255 {
+					if fromAutopilot {
 						f.pixhawkOnce.Do(func() {
 							close(f.pixhawkConnected)
 							logger.Info("[PIXHAWK_CONNECTED] ✅ First heartbeat received from Pixhawk (SysID: %d)", sysID)
@@ -1082,7 +1096,7 @@ func (f *Forwarder) receiveAndForward() {
 					}
 
 					// Only log and notify web UI for REAL Pixhawk (not SysID 255)
-					if sysID != 255 {
+					if fromAutopilot {
 						if now.Sub(f.lastHeartbeatLog) > 30*time.Second {
 							logger.Info("[PIXHAWK] Heartbeat: Type=%d, Mode=%d, Status=%d", m.Type, m.BaseMode, m.SystemStatus)
 							f.lastHeartbeatLog = now
@@ -1094,7 +1108,7 @@ func (f *Forwarder) receiveAndForward() {
 						logger.Debug("[SYSID] Detected Pixhawk System ID: %d (using for MAVLink operations)", actualSysID)
 					}
 				case *common.MessageGpsRawInt:
-					if sysID != 255 {
+					if fromAutopilot {
 						f.gpsPx4.noteGpsRaw(m)
 						web.HandleTelemetryGpsRaw(m)
 					}
@@ -1108,7 +1122,7 @@ func (f *Forwarder) receiveAndForward() {
 						f.lastGPSLog = now
 					}
 				case *common.MessageSysStatus:
-					if sysID != 255 {
+					if fromAutopilot {
 						web.HandleTelemetrySysStatus(m)
 					}
 					if now.Sub(f.lastAttitudeLog) > 30*time.Second {
@@ -1117,32 +1131,34 @@ func (f *Forwarder) receiveAndForward() {
 						f.lastAttitudeLog = now
 					}
 				case *common.MessageVfrHud:
-					if sysID != 255 {
+					if fromAutopilot {
 						web.HandleTelemetryVfrHud(m)
 					}
 				case *common.MessageGlobalPositionInt:
-					if sysID != 255 {
+					if fromAutopilot {
 						f.gpsPx4.noteGlobal(m)
 						web.HandleTelemetryGlobalPosition(m)
 					}
 				case *common.MessageLocalPositionNed:
-					if sysID != 255 {
+					if fromAutopilot {
 						f.gpsPx4.noteLocalPosition()
 					}
 				case *common.MessageParamValue:
 					// Forward to web server for parameter caching
-					web.HandleParamValue(m)
+					if fromAutopilot {
+						web.HandleParamValue(m)
+					}
 					logger.Debug("[PARAM] %s = %v (%d/%d)", m.ParamId, m.ParamValue, m.ParamIndex, m.ParamCount)
 				case *common.MessageStatustext:
-					if sysID != 255 {
+					if fromAutopilot {
 						web.HandlePreflightStatustext(m)
 					}
 				case *common.MessageCommandAck:
-					if sysID != 255 {
+					if fromAutopilot {
 						web.HandlePreflightAck(m)
 					}
 				case *common.MessageEscStatus:
-					if sysID != 255 {
+					if fromAutopilot {
 						web.HandlePreflightEsc(m)
 					}
 				case *common.MessageMissionAck:
@@ -1339,6 +1355,7 @@ func (f *Forwarder) receiveFromServer() {
 
 	receivedCount := 0
 	lastLogTime := time.Now()
+	gimbalLog := newLogThrottle(time.Second)
 
 	for {
 		select {
@@ -1351,57 +1368,85 @@ func (f *Forwarder) receiveFromServer() {
 			f.senderMu.RUnlock()
 			logger.Info("[SERVER_RX] senderNode rebuilt — re-subscribed to new event channel")
 			continue
-		case event := <-eventCh:
+		case event, ok := <-eventCh:
+			if !ok {
+				// The node was closed. Block on a nil channel until a rebuild is
+				// signalled instead of spinning on the closed one.
+				eventCh = nil
+				continue
+			}
 			switch e := event.(type) {
 			case *gomavlib.EventFrame:
-				// Received a MAVLink message from server
-				msg := e.Message()
-				msgID := msg.GetID()
-				msgTypeName := getMessageTypeName(msg)
-				sysID := e.SystemID()
+				func() {
+					defer recoverServerFrame()
+					// Received a MAVLink message from server
+					msg := e.Message()
+					msgID := msg.GetID()
+					msgTypeName := getMessageTypeName(msg)
+					sysID := e.SystemID()
 
-				pixhawkSysID := web.GetPixhawkSystemID()
+					pixhawkSysID := web.GetPixhawkSystemID()
 
-				// LOOP PREVENTION & DEDUPLICATION:
-				// 1. Drop messages that originated from our own drone (SysID == pixhawkSysID)
-				if pixhawkSysID != 0 && sysID == pixhawkSysID {
-					continue
-				}
+					// LOOP PREVENTION & DEDUPLICATION:
+					// 1. Drop messages that originated from our own drone (SysID == pixhawkSysID)
+					if pixhawkSysID != 0 && sysID == pixhawkSysID {
+						return
+					}
 
-				// 2. Drop messages from GCS/Server (SysID 255) if it's an exact echo of what we just sent
-				// Only forward commands going *to* the Pixhawk (like COMMAND_LONG, RC_CHANNELS_OVERRIDE, etc)
-				// To do this strictly, we can check if the server is just reflecting telemetry.
-				switch msg.(type) {
-				case *common.MessageHeartbeat, *common.MessageGpsRawInt, *common.MessageSysStatus, *common.MessageAttitude, *common.MessageGlobalPositionInt, *common.MessageVfrHud, *common.MessageLocalPositionNed:
-					// These are strictly Telemetry messages. QGC/MAVProxy often echo these back.
-					// We NEVER want to forward telemetry back to the Pixhawk.
-					continue
-				}
+					// 2. Drop messages from GCS/Server (SysID 255) if it's an exact echo of what we just sent
+					// Only forward commands going *to* the Pixhawk (like COMMAND_LONG, RC_CHANNELS_OVERRIDE, etc)
+					// To do this strictly, we can check if the server is just reflecting telemetry.
+					switch msg.(type) {
+					case *common.MessageHeartbeat, *common.MessageGpsRawInt, *common.MessageSysStatus, *common.MessageAttitude, *common.MessageGlobalPositionInt, *common.MessageVfrHud, *common.MessageLocalPositionNed:
+						// These are strictly Telemetry messages. QGC/MAVProxy often echo these back.
+						// We NEVER want to forward telemetry back to the Pixhawk.
+						return
+					}
 
-				receivedCount++
-				f.incMsgSrvIn(msgID)
+					receivedCount++
+					f.incMsgSrvIn(msgID)
 
-				// Log statistics every 1000 messages or every 10 seconds
-				now := time.Now()
-				if receivedCount%1000 == 0 || now.Sub(lastLogTime) > 10*time.Second {
-					logger.Info("[SERVER->PIXHAWK] Received %d messages from server", receivedCount)
-					lastLogTime = now
-				}
+					// Log statistics every 1000 messages or every 10 seconds
+					now := time.Now()
+					if receivedCount%1000 == 0 || now.Sub(lastLogTime) > 10*time.Second {
+						logger.Info("[SERVER->PIXHAWK] Received %d messages from server", receivedCount)
+						lastLogTime = now
+					}
 
-				// Verbose mode: parse and log detailed message fields
-				if f.verboseMode {
-					f.parseMessageVerbose(msg, sysID)
-				}
+					// Verbose mode: parse and log detailed message fields
+					if f.verboseMode {
+						f.parseMessageVerbose(msg, sysID)
+					}
 
-				logger.Debug("[SERVER->PIXHAWK] %s (SysID: %d)", msgTypeName, sysID)
+					logger.Debug("[SERVER->PIXHAWK] %s (SysID: %d)", msgTypeName, sysID)
 
-				// Forward the command on the one selected PX4 link.
-				if err := writeToActivePX4(f.listenerNode, msg); err != nil {
-					logger.Error("[SERVER->PIXHAWK] Failed to forward %s: %v", msgTypeName, err)
-				} else {
-					logger.Debug("[SERVER->PIXHAWK] Forwarded %s", msgTypeName)
-					f.incMsgSrvOut(msgID)
-				}
+					// Gimbal control (standard MAVLink) is logged explicitly, then forwarded
+					// unchanged on the one selected PX4 link.
+					if kind := gimbalCommandKind(msg); kind != "" {
+						if ok, skipped := gimbalLog.allow(kind, now); ok {
+							logger.Info("[SERVER->PIXHAWK] gimbal %s (SysID: %d, %d not logged) %s",
+								kind, sysID, skipped, describeGimbalCommand(msg))
+						}
+					}
+
+					// The UART gimbal path acknowledges only when PX4 cannot.
+					if ack := gimbal.Default.HandleCommand(msg); ack != nil {
+						f.senderMu.RLock()
+						err := f.senderNode.WriteMessageAll(ack)
+						f.senderMu.RUnlock()
+						if err != nil {
+							logger.Warn("[GIMBAL] ACK to server failed: %v", err)
+						}
+					}
+
+					// Forward the command on the one selected PX4 link.
+					if err := writeToActivePX4(f.listenerNode, msg); err != nil {
+						logger.Error("[SERVER->PIXHAWK] Failed to forward %s: %v", msgTypeName, err)
+					} else {
+						logger.Debug("[SERVER->PIXHAWK] Forwarded %s", msgTypeName)
+						f.incMsgSrvOut(msgID)
+					}
+				}()
 
 			case *gomavlib.EventChannelOpen:
 				logger.Info("[SENDER] Channel opened: %v", e.Channel)
@@ -1563,15 +1608,9 @@ func (f *Forwarder) checkPhysicalEgressChange(rebuildSender func(string)) {
 	}
 	key := iface + "|" + ip
 	if f.previousPhysicalEgress == "" {
+		// Auth dùng DialTCP + SO_MARK → LocalAddr có thể là IP WiFi trong khi
+		// egress thật là wwan0 (SNAT/PBR). Không ForceReconnect vì lệch socket≠egress.
 		f.previousPhysicalEgress = key
-		if f.authClient != nil && ip != "" {
-			_, localIP, _ := f.authClient.GetSessionInfo()
-			if localIP != "" && localIP != ip {
-				logger.Info("[IP_MONITOR] Auth TCP on %s but PBR egress is %s (%s) — ForceReconnect",
-					localIP, ip, iface)
-				f.authClient.ForceReconnect()
-			}
-		}
 		return
 	}
 	if key == f.previousPhysicalEgress {
@@ -1597,9 +1636,7 @@ func (f *Forwarder) RebindUplink(reason string) {
 	f.senderMu.RLock()
 	oldNode := f.senderNode
 	f.senderMu.RUnlock()
-	if oldNode != nil {
-		oldNode.Close()
-	}
+	f.closeSenderNode(oldNode)
 
 	pixhawkSysID := resolveOutSystemID()
 	node, err := gomavlib.NewNode(gomavlib.NodeConf{
@@ -1666,7 +1703,7 @@ func (f *Forwarder) monitorIPChange() {
 		f.senderMu.RLock()
 		oldNode := f.senderNode
 		f.senderMu.RUnlock()
-		oldNode.Close()
+		f.closeSenderNode(oldNode)
 
 		pixhawkSysID := resolveOutSystemID()
 		node, err := gomavlib.NewNode(gomavlib.NodeConf{

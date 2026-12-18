@@ -52,7 +52,9 @@ configure_host() {
     run_step "NetworkManager auto-reconnect" bash "$bin_sh/network/setup_nm_policy.sh"
     run_step "Ethernet PX4" bash "$bin_sh/network/setup_eth.sh" "$cfg"
     run_step "LCD I2C" bash "$bin_sh/network/setup_lcd_i2c.sh" "$cfg"
+    run_step "LCD monitor service" install_lcd_monitor_unit
     run_step "MAVLink UART" bash "$bin_sh/network/setup_mavlink_uart.sh"
+    run_step "Fan 40C" bash "$bin_sh/network/setup_fan.sh"
     run_step "Camera overlay" bash "$bin_sh/camera/setup_camera.sh" "$cfg"
     run_step "UART boot unit" install_uart_boot_unit "$bin_sh"
     run_step "Camera sudoers" bash "$bin_sh/camera/install_camera_sudoers.sh" "$RUN_USER"
@@ -60,6 +62,22 @@ configure_host() {
        { [ -f "$INSTALL_DIR/.need_host_reboot" ] && [ -s "$INSTALL_DIR/.need_host_reboot" ]; }; then
         echo "   Boot config đã ghi. Reboot thì kernel mới nhận camera/LCD/UART."
     fi
+}
+
+install_lcd_monitor_unit() {
+    local unit_src="$INSTALL_DIR/etc/systemd/dronebridge-lcd-monitor.service"
+    local unit_dst="/etc/systemd/system/dronebridge-lcd-monitor.service"
+    if [ ! -f "$unit_src" ]; then
+        unit_src="$STAGING_DIR/etc/systemd/dronebridge-lcd-monitor.service"
+    fi
+    if [ ! -f "$unit_src" ]; then
+        echo "   thiếu dronebridge-lcd-monitor.service"
+        return 1
+    fi
+    install -m 644 "$unit_src" "$unit_dst"
+    sed -i "s/^User=.*/User=${RUN_USER}/; s/^Group=.*/Group=${GROUP_NAME}/" "$unit_dst"
+    systemctl daemon-reload
+    systemctl enable dronebridge-lcd-monitor.service
 }
 
 # Giống setup_eth.sh / setup_camera.sh: symlink ở gốc /opt và oneshot lúc boot.
@@ -178,6 +196,12 @@ if [ -d "$STAGING_DIR/Find_landing" ]; then
         --exclude 'camera_config_1.json' \
         "$STAGING_DIR/Find_landing/" "$INSTALL_DIR/Find_landing/"
 fi
+# SSD1306 live monitor
+if [ -d "$STAGING_DIR/lcd_monitor" ]; then
+    mkdir -p "$INSTALL_DIR/lcd_monitor"
+    rsync -a --exclude '__pycache__/' --exclude '*.pyc' \
+        "$STAGING_DIR/lcd_monitor/" "$INSTALL_DIR/lcd_monitor/"
+fi
 cp -f  "$STAGING_DIR/Module_4G/enable_4g_auto.py"  "$INSTALL_DIR/Module_4G/"
 cp -f  "$STAGING_DIR/Module_4G/connection_manager.py" "$INSTALL_DIR/Module_4G/"
 cp -f  "$STAGING_DIR/Module_4G/set_4g_mode.py"     "$INSTALL_DIR/Module_4G/"   2>/dev/null || true
@@ -190,6 +214,9 @@ if [ -d "$STAGING_DIR/third_party/sim8262" ]; then
 fi
 # setup_pbr.sh đã nằm trong install/network (copy cùng cây install/).
 cp -f  "$STAGING_DIR/etc/systemd/"*.service         "$INSTALL_DIR/etc/systemd/"
+if [ -f "$STAGING_DIR/etc/systemd/drone-stack.target" ]; then
+    cp -f "$STAGING_DIR/etc/systemd/drone-stack.target" "$INSTALL_DIR/etc/systemd/"
+fi
 if [ -d "$STAGING_DIR/scripts" ]; then
     mkdir -p "$INSTALL_DIR/scripts"
     if [ -f "$STAGING_DIR/scripts/dronebridge-ctl.sh" ]; then
@@ -240,6 +267,7 @@ for root_script in \
     install/network/setup_eth.sh \
     install/network/setup_lcd_i2c.sh \
     install/network/setup_mavlink_uart.sh \
+    install/network/setup_fan.sh \
     install/camera/setup_camera.sh \
     install/camera/apply_camera_overlay.sh \
     install/camera/apply_host_reboot.sh \
@@ -266,6 +294,8 @@ apt-get update -q
 apt-get install -y -q \
     iproute2 \
     python3-yaml \
+    python3-pil \
+    python3-smbus2 \
     python3-serial \
     libqmi-utils \
     python3-opencv \
@@ -324,11 +354,15 @@ echo "▶ [5/6] Cài đặt Systemd services..."
 cp "$INSTALL_DIR/etc/systemd/dronebridge-4g-init.service" /etc/systemd/system/
 cp "$INSTALL_DIR/etc/systemd/dronebridge-netmon.service"  /etc/systemd/system/
 cp "$INSTALL_DIR/etc/systemd/dronebridge.service"         /etc/systemd/system/
+cp "$INSTALL_DIR/etc/systemd/dronebridge-lcd-monitor.service" /etc/systemd/system/
+cp "$INSTALL_DIR/etc/systemd/drone-stack.target" /etc/systemd/system/
 
 systemctl daemon-reload
 systemctl enable dronebridge-4g-init.service
 systemctl enable dronebridge-netmon.service
 systemctl enable dronebridge.service
+systemctl enable dronebridge-lcd-monitor.service
+systemctl enable drone-stack.target
 
 echo "▶ Cấu hình máy (PBR, Ethernet PX4, LCD, camera overlay)..."
 configure_host
@@ -354,6 +388,7 @@ if [ -f "$INSTALL_DIR/install/service/dronebridge-ctl.sh" ]; then
 else
     systemctl restart dronebridge || systemctl start dronebridge || true
 fi
+systemctl restart dronebridge-lcd-monitor.service || systemctl start dronebridge-lcd-monitor.service || true
 
 # ── Xong ──────────────────────────────────────────────────────────────────────
 echo ""

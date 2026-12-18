@@ -5,6 +5,8 @@ import (
 	"os"
 
 	"gopkg.in/yaml.v3"
+
+	"DroneBridge/gimbal"
 )
 
 // Config represents the application configuration
@@ -19,6 +21,7 @@ type Config struct {
 	Landing  LandingConfig  `yaml:"landing"`
 	LCD      LCDConfig      `yaml:"lcd"`
 	VPN      VPNConfig      `yaml:"vpn"`
+	Gimbal   gimbal.Config  `yaml:"gimbal"`
 }
 
 // LogConfig contains logging settings
@@ -175,7 +178,7 @@ type LandingConfig struct {
 	MavlinkCamera  int     `yaml:"mavlink_camera_id"`
 }
 
-// LCDConfig contains SH1107 display settings
+// LCDConfig contains SSD1306 128x64 display settings
 type LCDConfig struct {
 	Enabled    bool   `yaml:"enabled"`
 	AutoSetup  bool   `yaml:"auto_setup"`

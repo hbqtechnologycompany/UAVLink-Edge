@@ -43,6 +43,7 @@ func superviseUplink(authClient *auth.Client, vpnMgr *vpn.Manager, fwd *forwarde
 	var nextVPNAttempt time.Time
 
 	for range ticker.C {
+		publishVPNStatus(vpnMgr)
 		iface, ip, ok := network.PhysicalEgress()
 		if !ok {
 			if egressUp {

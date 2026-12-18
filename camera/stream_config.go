@@ -48,6 +48,9 @@ type streamerJSON struct {
 	MemoryProfileApplied bool  `json:"memory_profile_applied"`
 	StreamRole         string  `json:"stream_role"`
 	PhysicalCameraID   int     `json:"physical_camera_id"`
+	// LibcameraIndex is the Picamera2/rpicam --camera index for this CSI port.
+	// When only one sensor is connected it is often 0 even if the stream is cam1.
+	LibcameraIndex     *int    `json:"libcamera_index,omitempty"`
 }
 
 // StreamUsesFFmpegBackend — Hướng 1 thống nhất luôn dùng FFmpeg RTSP push.

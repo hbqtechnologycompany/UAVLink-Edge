@@ -20,6 +20,8 @@ type Metrics struct {
 	AuthStatus       string
 	DisconnectReason string
 	ServerReachable  bool
+	VPNState         string
+	VPNIP            string
 	LastAuth         time.Time
 	LastRefreshOK    time.Time
 	StartTime        time.Time
@@ -59,6 +61,7 @@ func New() *Metrics {
 		StartTime:       time.Now(),
 		RecentLogs:      make([]LogEntry, 0, 100),
 		AuthStatus:      "Initializing",
+		VPNState:        "OFF",
 	}
 }
 
@@ -105,6 +108,14 @@ func (m *Metrics) SetAuthStatus(status string) {
 	} else if status == "Disconnected" || status == "Reconnecting" {
 		m.ServerReachable = false
 	}
+}
+
+// SetVPNStatus publishes the userspace WireGuard tunnel state for local status clients.
+func (m *Metrics) SetVPNStatus(state, ip string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.VPNState = state
+	m.VPNIP = ip
 }
 
 func (m *Metrics) SetDisconnectReason(reason string) {
@@ -178,6 +189,8 @@ func (m *Metrics) GetSnapshot() map[string]interface{} {
 		"current_ip":          m.CurrentIP,
 		"auth_status":         m.AuthStatus,
 		"server_reachable":    m.ServerReachable,
+		"vpn_state":           m.VPNState,
+		"vpn_ip":              m.VPNIP,
 		"disconnect_reason":   m.DisconnectReason,
 		"last_auth":           m.LastAuth,
 		"last_refresh_ok":     m.LastRefreshOK,

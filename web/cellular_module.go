@@ -83,21 +83,57 @@ func readModemRuntimeState() map[string]interface{} {
 	return map[string]interface{}{}
 }
 
+func pathExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// detectCellularHardware reports which modem stacks are present on this CM5.
+func detectCellularHardware() map[string]bool {
+	usbSimcom := pathExists("/dev/cdc-wdm0")
+	if !usbSimcom {
+		entries, err := os.ReadDir("/sys/bus/usb/devices")
+		if err == nil {
+			for _, e := range entries {
+				vid, err := os.ReadFile("/sys/bus/usb/devices/" + e.Name() + "/idVendor")
+				if err == nil && strings.TrimSpace(strings.ToLower(string(vid))) == "1e0e" {
+					usbSimcom = true
+					break
+				}
+			}
+		}
+	}
+	pcie8262 := pathExists("/dev/wwan0qmi0") || pathExists("/sys/class/net/mhi_hwip0")
+	return map[string]bool{
+		"sim7600_qmi":   usbSimcom,
+		"sim8262_pcie":  pcie8262,
+	}
+}
+
+func hardwarePresentForDriver(driver string) bool {
+	hw := detectCellularHardware()
+	ok, exists := hw[driver]
+	return exists && ok
+}
+
 func buildCellularModulePayload(cfg *config.Config) map[string]interface{} {
 	normalizeCellularConfig(cfg)
 	modem := readModemRuntimeState()
 	netStatus := ReadNetworkStatus()
+	hw := detectCellularHardware()
 
 	cellBlock, _ := netStatus["cellular"].(map[string]interface{})
 	if cellBlock == nil {
 		cellBlock = map[string]interface{}{}
 	}
 
+	// Selected driver = config.yaml (user choice). Runtime may differ briefly during init.
 	driver := cfg.Cellular.Driver
+	runtimeDriver := ""
 	if v, ok := modem["driver"].(string); ok && v != "" {
-		driver = v
+		runtimeDriver = v
 	} else if v, ok := cellBlock["driver"].(string); ok && v != "" {
-		driver = v
+		runtimeDriver = v
 	}
 
 	info := validCellularDrivers[driver]
@@ -122,22 +158,36 @@ func buildCellularModulePayload(cfg *config.Config) map[string]interface{} {
 		}
 	}
 
+	drivers := make([]map[string]interface{}, 0, len(cellularDriverCatalog))
+	for _, d := range cellularDriverCatalog {
+		drivers = append(drivers, map[string]interface{}{
+			"id":             d.ID,
+			"label":          d.Label,
+			"generation":     d.Generation,
+			"interface_hint": d.Interface,
+			"description":    d.Description,
+			"available":      hw[d.ID],
+		})
+	}
+
 	return map[string]interface{}{
-		"success":       true,
-		"enabled":       cfg.Cellular.Enabled,
-		"driver":        driver,
-		"driver_label":  info.Label,
-		"generation":    generation,
-		"radio_access":  radioAccess,
-		"iface":         cfg.Cellular.Iface,
-		"apn":           cfg.Cellular.APN,
-		"rat_profile":   ratProfile,
-		"modem_ready":   modem["ready"],
-		"modem_ip":      modem["ip"],
-		"modem_phase":   modem["phase"],
-		"drivers":       cellularDriverCatalog,
-		"runtime":       modem,
-		"cellular_link": cellBlock,
+		"success":        true,
+		"enabled":        cfg.Cellular.Enabled,
+		"driver":         driver,
+		"driver_label":   info.Label,
+		"runtime_driver": runtimeDriver,
+		"generation":     generation,
+		"radio_access":   radioAccess,
+		"iface":          cfg.Cellular.Iface,
+		"apn":            cfg.Cellular.APN,
+		"rat_profile":    ratProfile,
+		"modem_ready":    modem["ready"],
+		"modem_ip":       modem["ip"],
+		"modem_phase":    modem["phase"],
+		"drivers":        drivers,
+		"hardware":       hw,
+		"runtime":        modem,
+		"cellular_link":  cellBlock,
 	}
 }
 
@@ -148,6 +198,20 @@ func applyCellularModule(driver, apn, ratProfile string) (*config.Config, bool, 
 	}
 	if _, ok := validCellularDrivers[driver]; !ok {
 		return nil, false, errInvalidCellularDriver
+	}
+	if !hardwarePresentForDriver(driver) {
+		switch driver {
+		case "sim8262_pcie":
+			return nil, false, &cellularModuleError{
+				msg: "SIM8262-E không có trên máy này (thiếu PCIe/MHI /dev/wwan0qmi0). Pi đang dùng SIM7600 USB.",
+			}
+		case "sim7600_qmi":
+			return nil, false, &cellularModuleError{
+				msg: "SIM7600 USB không được phát hiện (/dev/cdc-wdm0 hoặc USB 1e0e).",
+			}
+		default:
+			return nil, false, &cellularModuleError{msg: "Module cellular này không có trên phần cứng hiện tại"}
+		}
 	}
 
 	cfg, err := loadAppConfig()
@@ -253,7 +317,7 @@ func handleCellularModule(w http.ResponseWriter, r *http.Request) {
 
 		cfg, applied, err := applyCellularModule(driver, strings.TrimSpace(apn), strings.TrimSpace(ratProfile))
 		if err != nil {
-			if err == errInvalidCellularDriver {
+			if _, ok := err.(*cellularModuleError); ok {
 				writeJSONError(w, http.StatusBadRequest, err.Error())
 				return
 			}

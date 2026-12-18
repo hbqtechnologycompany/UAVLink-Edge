@@ -235,6 +235,7 @@ type MAVLinkBridge struct {
 
 	// Parameter cache
 	paramCache      map[string]CachedParameter
+	paramSeen       map[string]time.Time // when each PARAM_VALUE last arrived
 	paramCacheMutex sync.RWMutex
 	paramTotal      int
 	paramReceived   int
@@ -255,6 +256,7 @@ func InitMAVLinkBridge(node *gomavlib.Node) {
 			node:            node,
 			responseTimeout: 5 * time.Second,
 			paramCache:      make(map[string]CachedParameter),
+			paramSeen:       make(map[string]time.Time),
 			paramValueCh:    make(chan *common.MessageParamValue, 100),
 		}
 		go bridge.processParamValues()
@@ -330,6 +332,7 @@ func (b *MAVLinkBridge) processParamValues() {
 			ParamIndex: msg.ParamIndex,
 		}
 
+		b.paramSeen[paramID] = time.Now()
 		b.paramTotal = int(msg.ParamCount)
 		b.paramReceived = len(b.paramCache)
 		b.paramLastUpdate = time.Now()
@@ -2397,6 +2400,8 @@ func StartServer(port int, authClient *auth.Client, droneUUID string) {
 			"config":  cfg.Network,
 		})
 	})
+
+	registerGimbalHandlers()
 
 	// Camera is started from main camera manager based on config.Camera.AutoStart.
 	// Do not auto-start here to avoid duplicate camera_streamer.py processes.

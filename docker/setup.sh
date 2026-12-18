@@ -31,6 +31,10 @@ echo "===================================================="
 # ── 1. Docker engine ───────────────────────────────────────────────────────────
 bash "$DOCKER_DIR/install_docker.sh"
 
+# ── 1b. Quạt: bật từ 40°C (host: config.txt + thermal trip) ───────────────────
+echo "▶ Quạt làm mát (bật từ 40°C)..."
+bash "$REPO_ROOT/install/network/setup_fan.sh" || echo "   ⚠ setup_fan.sh lỗi — bỏ qua"
+
 # ── 2. Seed host data dir (bind-mount vào container) ───────────────────────────
 echo "▶ [2/5] Chuẩn bị $INSTALL_DIR..."
 mkdir -p "$INSTALL_DIR"/{data,Find_landing,Module_4G}
