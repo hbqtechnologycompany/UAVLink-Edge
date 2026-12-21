@@ -3,7 +3,6 @@ package forwarder
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/bluenviron/gomavlib/v3"
@@ -84,26 +83,7 @@ func resolveEthernetInterface(cfg *config.Config) (string, error) {
 }
 
 func bringInterfaceUp(ifaceName string) error {
-	return runIPCommand("link", "set", "dev", ifaceName, "up")
-}
-
-func runIPCommand(args ...string) error {
-	cmd := exec.Command("ip", args...)
-	output, err := cmd.CombinedOutput()
-	if err == nil {
-		return nil
-	}
-
-	if os.Geteuid() != 0 {
-		sudoArgs := append([]string{"ip"}, args...)
-		cmd = exec.Command("sudo", sudoArgs...)
-		output, err = cmd.CombinedOutput()
-	}
-
-	if err != nil {
-		return fmt.Errorf("%s: %v", strings.TrimSpace(string(output)), err)
-	}
-	return nil
+	return linkUp(ifaceName)
 }
 
 func normalizeConnectionType(connType string) string {

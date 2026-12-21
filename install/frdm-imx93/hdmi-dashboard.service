@@ -1,0 +1,21 @@
+[Unit]
+Description=UAVLink-Edge dashboard on HDMI (GTK3 kiosk)
+After=weston.service
+Wants=weston.service
+
+[Service]
+Type=simple
+Environment=XDG_RUNTIME_DIR=/run
+Environment=WAYLAND_DISPLAY=wayland-0
+Environment=GDK_BACKEND=wayland
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Vùng nhìn thấy của tấm màn (Weston xuất 1280x720, panel chỉ hiện góc 1024x600)
+Environment=DASH_VIEW_W=1024
+Environment=DASH_VIEW_H=600
+ExecStart=/usr/bin/python3 /opt/dronebridge/hdmi_dashboard.py
+User=root
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

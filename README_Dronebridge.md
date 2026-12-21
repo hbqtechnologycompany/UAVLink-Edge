@@ -1,3 +1,5 @@
+> **Nhánh `V1.5.0-IMX93`**: bản port cho NXP FRDM-IMX93 — xem [docs/FRDM_IMX93_PORT.md](docs/FRDM_IMX93_PORT.md). README dưới đây mô tả bản Pi CM5.
+
 # 🚁 DroneBridge Service — Pi CM5 Edition
 
 **DroneBridge Service** là giải pháp truyền tải dữ liệu MAVLink hiệu năng cao dành riêng cho nền tảng **Raspberry Pi CM5**, đóng vai trò là cầu nối (Bridge) thông minh giữa Drone và hệ thống **QCC Cloud Control Station**.

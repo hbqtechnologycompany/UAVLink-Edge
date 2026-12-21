@@ -1,0 +1,22 @@
+[Unit]
+Description=DroneBridge MAVLink Forwarder (FRDM-IMX93)
+# Không dùng network-online.target: systemd-networkd-wait-online chờ eth0 (không cáp) và eth1 (IP tĩnh,
+# đợi DHCP) đến hết timeout ~2 phút. Chờ đúng thứ cần: Wi-Fi có route mặc định (tối đa 25s).
+After=network.target wifi-up.service
+Wants=wifi-up.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/dronebridge
+ExecStartPre=-/opt/dronebridge/wait-route.sh
+ExecStart=/opt/dronebridge/dronebridge --config /opt/dronebridge/config.yaml
+# Cần root: gán IP cho eth1 (ifconfig), tạo TUN cho WireGuard
+User=root
+Restart=always
+RestartSec=10s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dronebridge
+
+[Install]
+WantedBy=multi-user.target

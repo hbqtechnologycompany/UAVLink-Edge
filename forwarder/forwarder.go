@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -607,20 +606,7 @@ func getEthernetIP(cfg *config.Config) (localIP string, broadcastIP string, ifac
 
 // setupInterfaceIP configures an IP address on an interface using ip command
 func setupInterfaceIP(ifaceName, ipAddr, subnet string) error {
-	if subnet == "" {
-		subnet = "24"
-	}
-	cmd := exec.Command("sudo", "ip", "addr", "add", fmt.Sprintf("%s/%s", ipAddr, subnet), "dev", ifaceName)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		// Check if IP already exists
-		if strings.Contains(string(output), "File exists") {
-			logger.Debug("[NETWORK] IP %s already exists on %s", ipAddr, ifaceName)
-			return nil
-		}
-		return fmt.Errorf("failed to add IP: %s - %v", string(output), err)
-	}
-	return nil
+	return addrAdd(ifaceName, ipAddr, subnet)
 }
 
 // NewListener creates the MAVLink listener for Pixhawk (fixed UDP :14550, no ephemeral client).
