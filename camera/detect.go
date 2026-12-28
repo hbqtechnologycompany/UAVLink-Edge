@@ -211,6 +211,9 @@ func cameraBinary() (string, error) {
 func parseRpicamList() ([]ConnectedCamera, error) {
 	bin, err := cameraBinary()
 	if err != nil {
+		if _, lookErr := exec.LookPath("media-ctl"); lookErr == nil {
+			return parseMediaCtlList()
+		}
 		return nil, err
 	}
 	out, err := exec.Command(bin, "--list-cameras").CombinedOutput()

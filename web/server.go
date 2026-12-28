@@ -1384,6 +1384,13 @@ func StartServer(port int, authClient *auth.Client, droneUUID string) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
+		if !camera.HasRpicam() {
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"success": false,
+				"message": "Board này không dùng boot overlay của CM5 nên không cần reboot. Đổi sensor bằng frdm-camera trên host.",
+			})
+			return
+		}
 		text, err := applyCameraOverlayHost()
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)

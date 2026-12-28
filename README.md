@@ -31,13 +31,13 @@ Chức năng chính (theo tài liệu và mã nguồn trong repo):
 | VPN | Sau khi xác thực, MAVLink đi qua tunnel WireGuard (gói `vpn`) |
 | Dashboard web | HTTP `:8080`: trạng thái hệ thống, thống kê gói tin, log trực tiếp, sửa tham số (gói `web`) |
 | Chuyển mạng WiFi/4G | Policy-Based Routing và failover (`Module_4G`, `Module_Cellular`, `network`); **tắt trên IMX93** |
-| Phát hiện điểm hạ cánh | Nhận dạng ArUco và chữ "H" từ camera (`Find_landing`, `camera`); **tắt trên IMX93** |
+| Phát hiện điểm hạ cánh | Nhận dạng ArUco và chữ "H" từ camera (`Find_landing`, `camera`); **chưa hỗ trợ trên IMX93** (camera chỉ stream) |
 | Gimbal | Điều khiển gimbal C-20T qua UART/PWM (`gimbal`) |
 | Hiển thị tại chỗ | OLED/LCD (`lcd_monitor`, tắt trên IMX93) và bảng điều khiển HDMI GTK3 (`install/frdm-imx93/hdmi_dashboard.py`) |
 
 Bản port IMX93 khác bản CM5 ở những điểm sau (xem `docs/FRDM_IMX93_PORT.md`):
 - Pixhawk nối qua **Ethernet UDP trên `eth1`** (IP `10.41.10.10`, Pixhawk `10.41.10.2`); `eth0` dành cho LAN/SSH.
-- Mạng ra ngoài là **Wi-Fi** (`mlan0`); tắt 4G, LCD/OLED và camera (image chưa có bộ mã hóa H.264). Cấu hình mẫu: `config.frdm-imx93.yaml`.
+- Mạng ra ngoài là **Wi-Fi** (`mlan0`); tắt 4G và LCD/OLED. Camera OV5647 stream được 640x480 qua mã hóa phần mềm (mục [Camera trên IMX93](docker/frdm-imx93/README.md)). Cấu hình mẫu: `config.frdm-imx93.yaml`.
 - Helper mạng dùng `ip` nếu có, ngược lại dùng `ifconfig`; chỉ dùng `sudo` khi không phải root (`forwarder/netcmd.go`).
 - Board không có trình duyệt, nên có bảng điều khiển HDMI GTK3 chạy trên Weston, đọc `http://127.0.0.1:8080/api/status`.
 
@@ -67,7 +67,7 @@ PX4/Pixhawk ──UDP (eth1)──▶ dronebridge ──auth TCP :5770──▶ 
 | `gimbal/`, `lcd_monitor/` | Gimbal, màn LCD/OLED |
 | `install/` | Script cài đặt; `install/frdm-imx93/` là phần dành riêng cho board này |
 | `etc/` | Unit systemd (bản CM5) và udev |
-| `docker/` | Triển khai bằng Docker (bản CM5) |
+| `docker/` | Triển khai bằng Docker: CM5 ở gốc, IMX93 ở `docker/frdm-imx93/` |
 | `docs/` | Tài liệu kiến trúc; bản port IMX93: `docs/FRDM_IMX93_PORT.md` |
 | `vendor/`, `third_party/` | Thư viện Go đã vendor, driver bên thứ ba |
 | `config.yaml`, `config.frdm-imx93.yaml` | Cấu hình mặc định (CM5) và cấu hình mẫu cho IMX93 |
@@ -390,7 +390,7 @@ sh install/frdm-imx93/install.sh
 Script thực hiện:
 1. Build `dronebridge` bằng `go build -buildvcs=false -mod=vendor` (vài phút ở lần đầu).
 2. Cài vào `/opt/dronebridge`: binary, `wait-route.sh`, `hdmi_dashboard.py`.
-3. Chép `config.frdm-imx93.yaml` thành `/opt/dronebridge/config.yaml`. **Không ghi đè** nếu file đã có (giữ secret và đăng ký). Cấu hình mẫu bật Ethernet qua `eth1`, tắt 4G, LCD/OLED và camera.
+3. Chép `config.frdm-imx93.yaml` thành `/opt/dronebridge/config.yaml`. **Không ghi đè** nếu file đã có (giữ secret và đăng ký). Cấu hình mẫu bật Ethernet qua `eth1`, tắt 4G, LCD/OLED và camera. Để bật camera, xem [docker/frdm-imx93/README.md](docker/frdm-imx93/README.md).
 4. Cài và bật hai service: `dronebridge.service` (chờ Wi-Fi có route, tối đa 25 giây) và `hdmi-dashboard.service` (chờ `weston`).
 
 Nếu Go ở chỗ khác: `GO=/đường/dẫn/go sh install/frdm-imx93/install.sh`.

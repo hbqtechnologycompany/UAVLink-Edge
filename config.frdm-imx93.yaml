@@ -1,6 +1,6 @@
 # FRDM-IMX93 profile (port từ Pi CM5).
 # - PX4/Pixhawk qua Ethernet UDP trên eth1 (dwmac); eth0 (fec) giữ cho LAN/SSH.
-# - Tắt: 4G (cellular), LCD/OLED, camera (image chưa có bộ mã hóa H.264).
+# - Tắt: 4G (cellular), LCD/OLED, camera (docker/frdm-imx93/setup.sh sẽ bật cam0).
 # Dùng:  dronebridge --config config.frdm-imx93.yaml
 log:
     level: info

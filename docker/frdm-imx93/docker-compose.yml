@@ -1,0 +1,16 @@
+services:
+  dronebridge:
+    build:
+      context: ../..
+      dockerfile: docker/frdm-imx93/Dockerfile
+      network: host          # Docker trên board không tạo bridge
+    image: dronebridge-imx93:local
+    container_name: dronebridge
+    restart: unless-stopped
+    network_mode: host
+    pid: host                # nsenter: nút tắt nguồn/khởi động lại trên web
+    environment:
+      DRONEBRIDGE_SUDO_USER: ${SUDO_USER:-imx93frdm}   # mật khẩu web = sudo của user này
+    privileged: true         # /dev/media*, /dev/video*, TUN, cấu hình eth1
+    volumes:
+      - /opt/dronebridge:/opt/dronebridge

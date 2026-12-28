@@ -3,10 +3,12 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"strings"
 	"syscall"
 )
@@ -54,12 +56,24 @@ func handleHostRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Trong container, script dưới đây sẽ bật lại bản native và giành cổng với container.
+	if inContainer() {
+		w.WriteHeader(http.StatusNotImplemented)
+		writePowerMessage(w, "Bản Docker: đăng ký bằng «docker compose run --rm dronebridge --register» (xem docker/frdm-imx93/README.md).")
+		return
+	}
+
 	stdin := append(append([]byte{}, pw...), '\n')
 	defer zeroBytes(stdin)
 
-	cmd := exec.Command("sudo", "-S", "-k", "-p", "", "--",
-		"bash", "-lc",
+	argv, err := hostSudoArgv("bash", "-lc",
 		"systemctl stop dronebridge >/dev/null 2>&1 || true; /opt/dronebridge/dronebridge --config /opt/dronebridge/config.yaml --register; systemctl start dronebridge")
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writePowerMessage(w, err.Error())
+		return
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.Env = sudoEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -140,9 +154,14 @@ func handleHostPower(w http.ResponseWriter, r *http.Request) {
 	stdin := append(append([]byte{}, pw...), '\n')
 	defer zeroBytes(stdin)
 
-	cmd := exec.Command("sudo", "-S", "-k", "-p", "", "--",
-		"/usr/bin/systemd-run", "--system", "--uid=0", "--gid=0", "--no-block", "--collect",
-		"/usr/bin/systemctl", verb)
+	argv, err := hostSudoArgv("/usr/bin/systemd-run", "--system", "--uid=0", "--gid=0",
+		"--no-block", "--collect", "/usr/bin/systemctl", verb)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writePowerMessage(w, err.Error())
+		return
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.Env = sudoEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -165,6 +184,34 @@ func handleHostPower(w http.ResponseWriter, r *http.Request) {
 		msg = "CM5 sẽ tắt nguồn."
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": msg})
+}
+
+func inContainer() bool {
+	_, err := os.Stat("/.dockerenv")
+	return err == nil
+}
+
+// hostSudoArgv dựng lệnh sudo đọc mật khẩu từ stdin. Root gọi sudo thì không bị
+// hỏi mật khẩu, nên khi đang là root phải hạ xuống user thường trước. Trong
+// container (cần pid: host) thì chạy trên máy chủ qua nsenter.
+func hostSudoArgv(args ...string) ([]string, error) {
+	argv := []string{"sudo", "-S", "-k", "-p", "", "--"}
+	if os.Geteuid() == 0 {
+		name := os.Getenv("DRONEBRIDGE_SUDO_USER")
+		if name == "" {
+			if u, err := user.LookupId("1000"); err == nil {
+				name = u.Username
+			}
+		}
+		if name == "" || name == "root" {
+			return nil, errors.New("Chưa đặt DRONEBRIDGE_SUDO_USER để kiểm tra mật khẩu.")
+		}
+		argv = append([]string{"runuser", "-u", name, "--"}, argv...)
+	}
+	if inContainer() {
+		argv = append([]string{"nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--"}, argv...)
+	}
+	return append(argv, args...), nil
 }
 
 func sudoEnv() []string {

@@ -77,3 +77,11 @@ bị `disable`. Board có RTC chạy đúng giờ nên khởi động sớm khô
 Kiểm tra sau reboot: `systemd-analyze` và `systemd-analyze critical-chain dronebridge.service`.
 
 Tối ưu CPU dashboard: vẽ một lượt, bỏ qua chữ ngoài vùng nhìn thấy, cache font (27% -> ~8% một nhân).
+
+## Camera và Docker
+
+- OV5647 (CAM0) stream 640x480, tối đa 25 fps, H.264 phần mềm (libx264), qua
+  `Find_landing/camera_streamer_imx93.py`. Chưa có nhận dạng điểm hạ cánh và overlay.
+- Màu do CPU xử lý (board không có ISP), chưa hiệu chuẩn.
+- Web dò camera bằng `media-ctl`; nút tắt nguồn/khởi động lại kiểm tra mật khẩu sudo.
+- Cài bằng Docker và các lưu ý phần cứng: [docker/frdm-imx93/README.md](../docker/frdm-imx93/README.md).
