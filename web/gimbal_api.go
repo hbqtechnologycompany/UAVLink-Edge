@@ -194,6 +194,7 @@ func handleGimbal(w http.ResponseWriter, r *http.Request) {
 		}
 		saved, _ := cfg.Gimbal.Normalize()
 		reply(http.StatusOK, map[string]interface{}{"success": true, "config": saved, "status": gimbal.Default.Status(),
+			"uplink": gimbal.LastUplink(),
 			"limits": map[string][2]int{
 				"pitch": {gimbal.PitchMin, gimbal.PitchMax},
 				"yaw":   {-gimbal.YawLimit, gimbal.YawLimit},

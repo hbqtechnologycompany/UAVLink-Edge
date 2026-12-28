@@ -356,3 +356,50 @@ func TestLiveFollowsWithoutWaiting(t *testing.T) {
 		t.Fatal("roll over PWM accepted")
 	}
 }
+
+func TestUplinkSource(t *testing.T) {
+	g := &fakeGimbal{alive: true}
+	m := NewManager(func(string) (io.ReadWriteCloser, error) { return g, nil })
+	defer m.Close()
+	tester := NewTester(m)
+	tester.wait = 200 * time.Millisecond
+
+	if u := tester.uplink(m); u.Mode != "off" {
+		t.Fatalf("management off: %+v", u)
+	}
+	if err := m.Configure(Config{Enabled: true, Primary: PathPWM}); err != nil {
+		t.Fatal(err)
+	}
+	if u := tester.uplink(m); u.Mode != PathPWM {
+		t.Fatalf("pwm: %+v", u)
+	}
+	// UART saved: the CM5 is the source even before the gimbal has answered.
+	if err := m.Configure(Config{Enabled: true, Primary: PathUART}); err != nil {
+		t.Fatal(err)
+	}
+	if u := tester.uplink(m); u.Mode != PathUART {
+		t.Fatalf("uart: %+v", u)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if u := tester.uplink(m); u.Mode != PathUART || u.Feedback == nil {
+		t.Fatalf("uart with replies: %+v", u)
+	}
+
+	// A UART test pauses the saved path; the CM5 still owns the gimbal messages.
+	if err := m.Configure(Config{Enabled: true, Primary: PathPWM}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tester.Live(PathUART, DefaultPort, 5, 0, 0, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if u := tester.uplink(m); u.Mode != PathUART || u.Feedback == nil {
+		t.Fatalf("uart test: %+v", u)
+	}
+	if _, err := tester.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if u := tester.uplink(m); u.Mode != PathPWM {
+		t.Fatalf("after the test the saved PWM path owns the messages again: %+v", u)
+	}
+}

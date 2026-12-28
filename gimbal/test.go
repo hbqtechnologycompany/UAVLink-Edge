@@ -35,6 +35,11 @@ type Tester struct {
 	mgr  *Manager
 	wait time.Duration // time given to the gimbal before judging
 	sess *session
+
+	// snap mirrors sess for readers that must never wait for a running test
+	// (Move holds mu while it waits for the gimbal).
+	snapMu sync.RWMutex
+	snap   *session
 }
 
 type session struct {
@@ -164,12 +169,18 @@ func (t *Tester) begin(path, port string, send func(message.Message) error, syst
 		}
 	})
 	t.sess = s
+	t.snapMu.Lock()
+	t.snap = s
+	t.snapMu.Unlock()
 	return nil
 }
 
 func (t *Tester) end() {
 	s := t.sess
 	t.sess = nil
+	t.snapMu.Lock()
+	t.snap = nil
+	t.snapMu.Unlock()
 	s.idle.Stop()
 	switch s.path {
 	case PathUART:

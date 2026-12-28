@@ -150,6 +150,9 @@ type Forwarder struct {
 	cameraSenderNode    *gomavlib.Node // CM5 camera sys=PX4 comp=100
 	companionSenderNode *gomavlib.Node // CM5 onboard sys=245 comp=191
 	cameraSenderMu      sync.RWMutex
+	gimbalSenderNode    *gomavlib.Node // CM5 gimbal sys=PX4 comp=154 (UART gimbal)
+	gimbalSenderMu      sync.RWMutex
+	gimbalInfoReq       chan struct{}
 	companionSenderMu   sync.RWMutex
 	gpsPx4              px4GpsCache
 
@@ -756,6 +759,7 @@ func New(cfg *config.Config, authClient *auth.Client, listenerNode *gomavlib.Nod
 		verboseMode:      cfg.Log.Verbose,
 		syncManager:      nil, // Set via SetSyncManager() if needed
 		senderRebuildCh:  make(chan struct{}, 1),
+		gimbalInfoReq:    make(chan struct{}, 1),
 	}
 
 	if err := fwd.initCameraSender(fwd.getEndpointConf()); err != nil {
@@ -767,6 +771,11 @@ func New(cfg *config.Config, authClient *auth.Client, listenerNode *gomavlib.Nod
 		listenerNode.Close()
 		senderNode.Close()
 		return nil, fmt.Errorf("failed to create companion MAVLink sender: %w", err)
+	}
+	if err := fwd.initGimbalSender(fwd.getEndpointConf()); err != nil {
+		listenerNode.Close()
+		senderNode.Close()
+		return nil, fmt.Errorf("failed to create gimbal MAVLink sender: %w", err)
 	}
 
 	return fwd, nil
@@ -834,6 +843,12 @@ func NewWithVPN(cfg *config.Config, authClient *auth.Client, listenerNode *gomav
 						logger.Warn("[FORWARDER] Companion MAVLink VPN dial failed: %v", compErr)
 					} else if err := fwd.initCompanionSender(gomavlib.EndpointCustom{ReadWriteCloser: &loggedConn{conn: compConn, f: fwd}}); err != nil {
 						logger.Warn("[FORWARDER] Companion sender on VPN failed: %v", err)
+					}
+					gimConn, gimErr := vpnMgr.DialUDP(cfg.GetAddress())
+					if gimErr != nil {
+						logger.Warn("[FORWARDER] Gimbal MAVLink VPN dial failed: %v", gimErr)
+					} else if err := fwd.initGimbalSender(gomavlib.EndpointCustom{ReadWriteCloser: &loggedConn{conn: gimConn, f: fwd}}); err != nil {
+						logger.Warn("[FORWARDER] Gimbal sender on VPN failed: %v", err)
 					}
 				}
 			}
@@ -968,6 +983,7 @@ func (f *Forwarder) Start() error {
 
 	go f.reportBandwidth()
 	f.startCompanionStatusBridge()
+	f.startGimbalUplink()
 
 	logger.Info("Forwarder started - listening on port %d, forwarding to %s",
 		f.cfg.Network.LocalListenPort, f.cfg.GetAddress())
@@ -1203,6 +1219,12 @@ func (f *Forwarder) receiveAndForward() {
 					}
 				}
 
+				if gimbalUplinkReplaced(msgID) {
+					// The CM5 publishes the real UART gimbal instead of PX4's placeholder.
+					logger.Debug("[SKIP] %s from PX4 replaced by the UART gimbal feed", msgTypeName)
+					continue
+				}
+
 				if !healthy {
 					metrics.Global.IncFailedUnhealthy(msgTypeName)
 					f.incPktDropUnhealthy()
@@ -1426,6 +1448,13 @@ func (f *Forwarder) receiveFromServer() {
 						if ok, skipped := gimbalLog.allow(kind, now); ok {
 							logger.Info("[SERVER->PIXHAWK] gimbal %s (SysID: %d, %d not logged) %s",
 								kind, sysID, skipped, describeGimbalCommand(msg))
+						}
+					}
+
+					if gimbalInfoRequested(msg) {
+						select {
+						case f.gimbalInfoReq <- struct{}{}:
+						default:
 						}
 					}
 
@@ -1662,6 +1691,9 @@ func (f *Forwarder) RebindUplink(reason string) {
 	}
 	if err := f.initCompanionSender(f.getEndpointConf()); err != nil {
 		logger.Warn("[FORWARDER] Companion sender rebind failed (%s): %v", reason, err)
+	}
+	if err := f.initGimbalSender(f.getEndpointConf()); err != nil {
+		logger.Warn("[FORWARDER] Gimbal sender rebind failed (%s): %v", reason, err)
 	}
 
 	select {
