@@ -166,6 +166,7 @@ func (f *Forwarder) initGimbalSender(endpoint gomavlib.EndpointConf) error {
 		f.gimbalSenderNode.Close()
 	}
 	f.gimbalSenderNode = node
+	f.serveQccOn(node)
 	f.gimbalSenderMu.Unlock()
 	logger.Info("[CM5][MAVLINK] Gimbal sender sys=%d comp=%d (UART gimbal → server)", sys, companion.CompGimbal)
 	return nil

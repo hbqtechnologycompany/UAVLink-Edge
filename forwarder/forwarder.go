@@ -984,6 +984,7 @@ func (f *Forwarder) Start() error {
 	go f.reportBandwidth()
 	f.startCompanionStatusBridge()
 	f.startGimbalUplink()
+	f.startQccCameraStatus()
 
 	logger.Info("Forwarder started - listening on port %d, forwarding to %s",
 		f.cfg.Network.LocalListenPort, f.cfg.GetAddress())
@@ -1441,6 +1442,12 @@ func (f *Forwarder) receiveFromServer() {
 					}
 
 					logger.Debug("[SERVER->PIXHAWK] %s (SysID: %d)", msgTypeName, sysID)
+
+					// QCC camera control is for this companion, never for PX4.
+					if qcc, ok := msg.(*mavlink_custom.MessageQccCameraControl); ok {
+						f.handleQccCameraControl(qcc)
+						return
+					}
 
 					// Gimbal control (standard MAVLink) is logged explicitly, then forwarded
 					// unchanged on the one selected PX4 link.

@@ -16,6 +16,7 @@ type Uplink struct {
 	Mode     string
 	Feedback *Feedback // nil when the gimbal has not replied recently
 	Limits   Limits
+	Testing  bool // a test session owns the gimbal, so server commands must wait
 }
 
 // CurrentUplink returns the uplink source for the default manager and tester.
@@ -26,7 +27,7 @@ func (t *Tester) uplink(mgr *Manager) Uplink {
 	s := t.snap
 	t.snapMu.RUnlock()
 	if s != nil && s.path == PathUART {
-		u := Uplink{Mode: PathUART, Limits: s.resume.Limits}
+		u := Uplink{Mode: PathUART, Limits: s.resume.Limits, Testing: true}
 		if u.Limits == (Limits{}) {
 			u.Limits = DefaultLimits()
 		}

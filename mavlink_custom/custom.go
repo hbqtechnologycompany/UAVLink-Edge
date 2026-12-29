@@ -46,13 +46,57 @@ func (*MessageDronebridgeStatus) GetID() uint32 {
 	return 42998
 }
 
+// MessageQccCameraControl — QCC_CAMERA_CONTROL (ID 42996): Pilot → Pi gimbal and
+// tracking command. Field names, types and order define CRC_EXTRA (229).
+// Action: 1 = set angles, 2 = track point, 3 = stop tracking.
+type MessageQccCameraControl struct {
+	RequestId       uint32
+	PitchDeg        float32
+	RollDeg         float32
+	YawDeg          float32
+	X               float32
+	Y               float32
+	TargetSystem    uint8
+	TargetComponent uint8
+	CameraId        uint8
+	Action          uint8
+}
+
+func (*MessageQccCameraControl) GetID() uint32 { return 42996 }
+
+// MessageQccCameraStatus — QCC_CAMERA_STATUS (ID 42997): Pi → Pilot capabilities,
+// gimbal angles, tracking state and the result of the last request. CRC_EXTRA 240.
+type MessageQccCameraStatus struct {
+	RequestId    uint32
+	PitchDeg     float32
+	RollDeg      float32
+	YawDeg       float32
+	Left         float32
+	Top          float32
+	Right        float32
+	Bottom       float32
+	Confidence   float32
+	CameraId     uint8
+	Capabilities uint8
+	State        uint8
+	Result       uint8
+}
+
+func (*MessageQccCameraStatus) GetID() uint32 { return 42997 }
+
 func appendCustomMessages(msgs []message.Message) []message.Message {
-	ids := map[uint32]bool{42998: true, 42999: true}
+	ids := map[uint32]bool{42996: true, 42997: true, 42998: true, 42999: true}
 	for _, msg := range msgs {
 		ids[msg.GetID()] = false
 	}
 	out := make([]message.Message, len(msgs))
 	copy(out, msgs)
+	if ids[42996] {
+		out = append(out, &MessageQccCameraControl{})
+	}
+	if ids[42997] {
+		out = append(out, &MessageQccCameraStatus{})
+	}
 	if ids[42998] {
 		out = append(out, &MessageDronebridgeStatus{})
 	}

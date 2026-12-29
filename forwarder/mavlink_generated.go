@@ -36,6 +36,7 @@ func (f *Forwarder) initCameraSender(endpoint gomavlib.EndpointConf) error {
 		f.cameraSenderNode.Close()
 	}
 	f.cameraSenderNode = node
+	f.serveQccOn(node)
 	f.cameraSenderMu.Unlock()
 	logger.Info("[CM5][MAVLINK] Camera sender sys=%d comp=%d (CM5 → server, cùng sys PX4)", aircraftSysID, companion.CompCamera)
 	return nil
