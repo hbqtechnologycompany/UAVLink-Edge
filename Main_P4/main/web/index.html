@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>UAVLink P4</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/style.css">
+<style>
+.container{display:grid;gap:16px}
+.verdict{display:flex;align-items:center;gap:14px;padding:18px 20px}
+.dot{width:12px;height:12px;border-radius:50%;flex:none;background:#cbd5e1;box-shadow:0 0 0 5px #f1f5f9;margin:0 5px}
+.dot.l0{background:var(--ok);box-shadow:0 0 0 5px #dcfce7}.dot.l1{background:#d97706;box-shadow:0 0 0 5px #fef3c7}.dot.l2{background:var(--err);box-shadow:0 0 0 5px #ffe4e6}
+.verdict h1{font-size:18px;font-weight:600;line-height:1.35}
+.verdict ul{list-style:none;color:var(--mute);display:flex;flex-wrap:wrap;gap:2px 18px}
+.verdict>div:nth-child(2){flex:1;min-width:0}
+.when{text-align:right;color:var(--mute);font-size:12.5px;white-space:nowrap}.when b{display:block;color:var(--ink);font:600 14px var(--mono)}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.tile{padding:16px 18px;text-decoration:none}.tile:hover{border-color:#94a3b8}
+.tile .n{display:flex;justify-content:space-between;align-items:center;color:var(--mute);font-size:13px;font-weight:500}
+.tile i{width:8px;height:8px;border-radius:50%;background:#cbd5e1}.tile i.l0{background:var(--ok)}.tile i.l1{background:#d97706}.tile i.l2{background:var(--err)}
+.tile .m{font-size:17px;font-weight:600;margin:8px 0 2px}.tile .d{font:12px var(--mono);color:var(--mute)}
+.tile .m,.tile .d{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-height:56px;padding:10px 18px;border-bottom:1px solid var(--line)}
+.head h2{font-size:15px;font-weight:600}
+.say{padding:16px 18px 4px}.say b{font-size:16px;font-weight:600}.say p{color:var(--mute)}
+.nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:12px 0}
+.nums>div{padding:4px 18px;border-left:1px solid #eef2f6;min-width:0}.nums>div:first-child{border:0}
+.nums .n{color:var(--mute);font-size:13px}.nums .v{font:600 22px var(--mono);white-space:nowrap}.nums .v small{font-size:13px;font-weight:500;color:var(--mute)}.nums .d{color:var(--mute);font-size:12.5px}
+.sub{display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 16px;padding:12px 18px 0;border-top:1px solid #eef2f6;font-weight:600}.sub .muted{font-weight:400}
+.sub i{display:inline-block;width:10px;height:10px;border-radius:2px;background:#fda4af;margin-right:5px}
+.plot{padding:12px 18px 4px;position:relative}.plot svg{display:block;width:100%;height:190px;touch-action:pan-y}.plot text{font:11px var(--mono);fill:#64748b}
+.note{padding:0 18px 14px}
+.tip{position:absolute;top:8px;pointer-events:none;background:var(--ink);color:#fff;border-radius:6px;padding:5px 9px;font:12px var(--mono);white-space:nowrap}
+dl{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:14px 0}dl div{padding:0 18px;border-left:1px solid #eef2f6;min-width:0}dl div:first-child{border:0}
+dt{color:var(--mute);font-size:12.5px}dd{font:500 13px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:860px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.container{gap:12px}.nums{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 0}.nums>div:nth-child(3){border:0}dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 0}dl div:nth-child(odd){border:0}}
+@media(max-width:520px){.verdict{flex-wrap:wrap}.verdict>div:nth-child(2){flex-basis:calc(100% - 40px)}.when{text-align:left;margin-left:36px}.tile{padding:14px}}
+</style></head>
+<body data-tab="Tổng quan">
+<header class="nav" id="nav"></header>
+<main class="container">
+  <section class="box verdict"><div class="dot" id="vd"></div><div><h1 id="vt">Đang hỏi board...</h1><ul id="vl"></ul></div><div class="when">Đã chạy<b id="wv">—</b></div></section>
+  <section class="tiles">
+    <a class="box tile" href="connect.html"><div class="n">Server đội bay<i id="i1"></i></div><div class="m" id="m1">—</div><div class="d" id="d1">&nbsp;</div></a>
+    <a class="box tile" href="connect.html"><div class="n">Wi-Fi<i id="i2"></i></div><div class="m" id="m2">—</div><div class="d" id="d2">&nbsp;</div></a>
+    <a class="box tile" href="camera.html"><div class="n">Camera<i id="i3"></i></div><div class="m" id="m3">—</div><div class="d" id="d3">&nbsp;</div></a>
+    <a class="box tile" href="imu.html"><div class="n">Cảm biến<i id="i4"></i></div><div class="m" id="m4">—</div><div class="d" id="d4">&nbsp;</div></a>
+  </section>
+  <section class="box" id="net"><div class="head"><h2>Kết nối Wi-Fi và server</h2><b id="nv" class="muted">Đang đo</b></div>
+    <div class="say"><b id="nt">Đang đo, có kết quả sau khoảng 10 giây.</b><p id="np"></p></div>
+    <div class="nums">
+      <div><div class="n">Tốc độ gửi lên</div><div class="v" id="v1">—</div><div class="d" id="e1">&nbsp;</div></div>
+      <div><div class="n">Gói MAVLink gửi lên</div><div class="v" id="v2">—</div><div class="d" id="e2">&nbsp;</div></div>
+      <div><div class="n">Gói nhận từ server</div><div class="v" id="v3">—</div><div class="d" id="e3">&nbsp;</div></div>
+      <div><div class="n">Sóng Wi-Fi</div><div class="v" id="v4">—</div><div class="d" id="e4">&nbsp;</div></div>
+    </div>
+    <div class="sub"><span>Tốc độ gửi lên theo thời gian</span><span class="muted"><i></i>lúc router không trả lời</span></div>
+    <div class="plot" id="plot"></div>
+  </section>
+  <section class="box"><dl>
+    <div><dt>IP nội bộ</dt><dd id="s2">—</dd></div><div><dt>Roll / Pitch / Yaw</dt><dd id="s4">—</dd></div><div><dt>RAM trống</dt><dd id="s3">—</dd></div>
+    <div><dt>Tự khởi động lại</dt><dd id="s5">—</dd></div><div><dt>Thiết bị đang xem</dt><dd id="s6">—</dd></div></dl></section>
+</main>
+<script src="/app.js"></script>
+<script>
+/* Mỗi 10 giây một dòng, đúng thứ tự cột của point_json() trong web.cpp */
+const KEYS=["up","rssi","low","drops","reason","off","rs","rl","rt","rm","us","ul","ut","um","mav","seg","fast","rto","skip","re"];
+const SPAN=300;/* giây trên biểu đồ */
+let S=null,D=null,E=null;
+const put=(id,t)=>{$(id).textContent=t;};
+const pct=(a,b)=>b?a*100/b:0,p1=v=>v.toFixed(v&&v<10?1:0)+"%",num=v=>v.toLocaleString("vi-VN");
+const lv=(v,w,b)=>v>=b?2:v>=w?1:0,loss=(a,b)=>a<2?0:lv(pct(a,b),1,5);/* một gói lẻ chưa nói lên gì */
+const wave=r=>!r?["Mất sóng",2]:r>=-60?["Mạnh",0]:r>=-70?["Khá",0]:r>=-80?["Yếu",1]:["Rất yếu",2];
+
+/* Kết luận một câu từ 5 phút gần nhất: lỗi gì, ở đâu, nên làm gì. Lỗi Wi-Fi xét trước vì kéo theo mọi thứ khác. */
+function evaluate(){
+  const first=D.m.findIndex(m=>m.rs);if(first<0)return null;
+  const w=D.m.slice(first).slice(-30),sum=k=>w.reduce((a,m)=>a+m[k],0);
+  const avg=(k,n)=>{const c=sum(n);return c?Math.round(w.reduce((a,m)=>a+m[k]*m[n],0)/c):0;};
+  const heard=w.filter(m=>m.rssi),rssi=heard.length?Math.round(heard.reduce((a,m)=>a+m.rssi,0)/heard.length):0;
+  const why=[],add=(l,t,fix)=>{if(l)why.push({l,t,fix});},near="Đưa board lại gần bộ phát Wi-Fi hoặc bớt vật cản.";
+  add(sum("drops")?2:0,`Wi-Fi bị rớt ${sum("drops")} lần`,near);
+  add(sum("off")?2:0,`mất mạng ${sum("off")} giây`,near);
+  add(rssi?wave(rssi)[1]:0,`sóng Wi-Fi yếu (${rssi} dBm)`,near);
+  const drop=loss(sum("rl"),sum("rs"));
+  if(drop){/* sóng tốt mà vẫn mất thì lỗi ở router, không phải Wi-Fi của board */
+    const good=rssi&&!wave(rssi)[1],video=loss(sum("fast")+sum("rto"),sum("seg")),lp=p1(pct(sum("rl"),sum("rs")));
+    add(good&&!video?1:drop,good?`router bỏ mất ${lp} gói thử dù sóng Wi-Fi tốt`:`Wi-Fi làm mất ${lp} số gói`,
+      good?(sum("seg")&&!video?"Video gửi lên không bị ảnh hưởng. ":"")+"Kiểm tra router: khởi động lại hoặc bớt thiết bị dùng mạng.":near);
+  }
+  add(lv(avg("rt","rs"),150,400),`Wi-Fi phản hồi chậm (${avg("rt","rs")} ms)`,"Có thể do nhiều máy dùng chung Wi-Fi.");
+  const wifiBad=why.length;
+  if(!wifiBad){
+    add(loss(sum("ul"),sum("us")),`đường Internet tới server làm mất ${p1(pct(sum("ul"),sum("us")))} số gói`,"Wi-Fi vẫn tốt. Kiểm tra đường Internet hoặc server.");
+    add(lv(avg("ut","us"),200,500),`server phản hồi chậm (${avg("ut","us")} ms)`,"Wi-Fi vẫn tốt. Kiểm tra đường Internet hoặc server.");
+  }
+  add(lv(sum("skip"),100,600),`video gửi không kịp, bỏ ${sum("skip")} khung hình`,"Giảm chất lượng video ở tab Cài đặt.");
+  why.sort((a,b)=>b.l-a.l);
+  const lost=pct(sum("rl")+sum("ul"),sum("rs")+sum("us")),mins=w.length<6?w.length*10+" giây":Math.round(w.length/6)+" phút";
+  return{level:why.length?why[0].l:0,why,lost,ping:avg("rt","rs"),mins};
+}
+const cap=t=>t[0].toUpperCase()+t.slice(1);
+function drawNet(){
+  E=evaluate();if(!E)return;
+  $("nv").textContent=["● Ổn định","● Chập chờn","● Không ổn định"][E.level];$("nv").className=["status-ok","status-warn","status-err"][E.level];
+  put("nt",E.why.length?cap(E.why.map(x=>x.t).join(", "))+".":"Kết nối tốt, không bị rớt hay mất gói đáng kể.");
+  put("np",(E.why.length?E.why[0].fix+" ":"")+`Tính trong ${E.mins} gần nhất.`);
+}
+function drawNow(){
+  if(!S||!S.net)return;const n=S.net,big=(id,v,u)=>{$(id).innerHTML=`${v} <small>${u}</small>`;};
+  n.up>=1000?big("v1",(n.up/1000).toFixed(2),"Mbit/s"):big("v1",n.up,"kbit/s");
+  put("e1",n.video?"gồm video và dữ liệu bay":"chỉ có dữ liệu bay");
+  big("v2",n.mav,"gói/giây");put("e2",`đã gửi ${num(n.sent)}, lỗi ${num(n.fail)}`);
+  big("v3",n.down,"gói/giây");put("e3",n.recv?`đã nhận ${num(n.recv)}`:"chưa nhận gói nào");
+  const w=wave(n.rssi);$("v4").innerHTML=`<span class="${["status-ok","status-warn","status-err"][w[1]]}">${w[0]}</span> <small>${n.rssi?n.rssi+" dBm":""}</small>`;
+  put("e4",E?`trễ ${E.ping} ms, mất gói ${p1(E.lost)}`:"");
+}
+const tile=(n,l,m,d)=>{$("i"+n).className="l"+l;put("m"+n,m);put("d"+n,d||"\u00a0");};
+function draw(){
+  const s=S,bad=[],add=(l,t,p)=>bad.push([l,t,p]),on=isOn(s),n=s.sensors,miss=["IMU0","IMU1","La bàn","BMP581"].filter(k=>!n[k]),got=Object.values(n).filter(Boolean).length;
+  if(!s.server.on)add(1,"Kết nối server đang tắt","connect.html");else if(!on)add(2,"Chưa kết nối server đội bay","connect.html");
+  if(!s.cam.ok)add(2,"Không thấy camera","camera.html");else if(on&&!s.cam.pushing)add(1,"Video chưa lên server","camera.html");
+  if(!s.imu.live)add(2,"Không nhận được IMU","imu.html");else if(miss.length)add(1,"Thiếu cảm biến: "+miss.join(", "),"imu.html");
+  if(E&&E.why.length)add(E.level,cap(E.why[0].t),"#net");
+  bad.sort((a,b)=>b[0]-a[0]);$("vd").className="dot l"+(bad.length?bad[0][0]:0);
+  put("vt",bad.length?bad.length+" mục cần chú ý":"Hệ thống hoạt động bình thường");
+  $("vl").innerHTML=bad.length?bad.map(x=>`<li><a href="${x[2]}">${esc(x[1])}</a></li>`).join(""):"<li>Server, Wi-Fi, camera và cảm biến đều ổn.</li>";
+  put("wv",uptime(s.uptime));
+  tile(1,on?0:s.server.on?2:1,s.server.on?s.server.state||"—":"Đang tắt",s.server.vpn?"VPN "+s.server.vpn:"Chưa có VPN");
+  tile(2,s.wifi.rssi?wave(s.wifi.rssi)[1]:s.eth?0:2,s.eth?"Ethernet":s.wifi.ssid||"Chưa nối",s.wifi.rssi?s.wifi.rssi+" dBm":"");
+  tile(3,s.cam.ok?s.cam.pushing||!on?0:1:2,s.cam.ok?s.cam.pushing?"Đang phát":"Sẵn sàng":"Không có",s.cam.ok?s.cam.fps.toFixed(0)+" fps "+(s.cam.kbps/1000).toFixed(1)+" Mbit/s":"");
+  tile(4,!s.imu.live?2:miss.length?1:0,got+"/6 hoạt động",s.imu.live?got===6?"Đủ cảm biến":"Thiếu "+Object.keys(n).filter(k=>!n[k]).join(", "):"IMU không trả lời");
+  put("s2",s.eth||s.wifi.ip);put("s3",(s.ram/1024).toFixed(0)+" KB");put("s6",s.viewers+"/3");
+}
+/* Mỗi giây một điểm [kbit/s, sóng, trễ, chập chờn]; điểm mới nhất luôn ở mép phải. */
+function plot(){
+  if(!D||!D.s.length)return;const M=D.s,n=M.length,box=$("plot"),W=box.clientWidth-36,H=190,L=44,R=6,T=10,B=22;
+  const peak=Math.max(100,...M.map(m=>m[0])),top=[200,500,1000,1500,2000,3000,4000,6000,9000].find(v=>v>=peak*1.05)||12000,mb=top>=1000;
+  const x=i=>W-R-(n-1-i)*(W-L-R)/(SPAN-1),y=v=>T+(H-T-B)*(1-Math.min(v,top)/top),step=(W-L-R)/(SPAN-1);
+  let g=[0,top/2,top].map(v=>`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="#eef2f6"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${mb?+(v/1000).toFixed(2):v}</text>`).join("");
+  M.forEach((m,i)=>{if(m[3])g+=`<rect x="${x(i)-step/2}" y="${T}" width="${Math.max(step,2)}" height="${H-T-B}" fill="#fda4af" opacity=".6"/>`;});
+  const p=M.map((m,i)=>x(i).toFixed(1)+","+y(m[0]).toFixed(1)).join("L");
+  g+=`<path d="M${x(0)},${y(0)}L${p}L${x(n-1)},${y(0)}Z" fill="#0f766e" opacity=".1"/><path d="M${p}" fill="none" stroke="#0f766e" stroke-width="2" stroke-linejoin="round"/>`;
+  [[0,"bây giờ","end"],[60,"1 phút trước","middle"],[180,"3 phút trước","middle"],[299,"5 phút trước","start"]].forEach(([t,l,a])=>{if(W>520||t!==60&&(W>400||t!==180))g+=`<text x="${W-R-t*step}" y="${H-4}" text-anchor="${a}">${l}</text>`;});
+  g+=`<text x="${L}" y="${T-1}" >${mb?"Mbit/s":"kbit/s"}</text>`;
+  const old=$("tp"),keep=old&&!old.classList.contains("hidden")?box.dataset.x:null;
+  box.innerHTML=`<svg>${g}<line id="cr" y1="${T}" y2="${H-B}" stroke="#94a3b8" visibility="hidden"/></svg><div class="tip hidden" id="tp"></div>`;
+  const svg=box.firstChild,show=px=>{const i=Math.max(0,Math.min(n-1,Math.round((px-x(0))/step))),m=M[i],t=$("tp"),l=$("cr"),ago=n-1-i;
+    box.dataset.x=px;l.setAttribute("x1",x(i));l.setAttribute("x2",x(i));l.setAttribute("visibility","visible");t.classList.remove("hidden");
+    t.textContent=`${new Date(Date.now()-ago*1000).toLocaleTimeString("vi-VN")}  ${num(m[0])} kbit/s, sóng ${m[1]?m[1]+" dBm":"mất"}${m[3]?", router không trả lời":`, trễ ${m[2]} ms`}`;
+    t.style.left=Math.max(4,Math.min(x(i)+26,box.clientWidth-t.offsetWidth-8))+"px";};
+  svg.onpointermove=e=>show(e.clientX-svg.getBoundingClientRect().left);
+  svg.onpointerleave=()=>{$("tp").classList.add("hidden");$("cr").setAttribute("visibility","hidden");};
+  if(keep!==null)show(+keep);
+}
+addEventListener("resize",plot);
+const row=r=>Object.fromEntries(KEYS.map((k,i)=>[k,r[i]]));
+
+async function history(){try{const d=await(await fetch("/api/net",{cache:"no-store"})).json();D={m:d.m.map(row),s:d.s};put("s5",d.restarts+" lần");drawNet();plot();if(S)draw();}catch(e){}}
+live(s=>{
+  if(s){const again=!D||!S||s.uptime<S.uptime;S=s;draw();drawNow();
+    if(again)history();else{const n=s.net;D.s.push([n.up,n.rssi,n.ping,n.bad]);if(D.s.length>SPAN)D.s.shift();plot();}}
+  else{S=null;$("vd").className="dot l2";put("vt","Không liên lạc được với board");$("vl").innerHTML="<li>Đang thử nối lại. Nếu kéo dài, kiểm tra nguồn và Wi-Fi của board.</li>";}
+},{
+  imu:s=>put("s4",s.imu.live?s.imu.rpy.map(v=>v.toFixed(1)+"°").join(" "):"—"),
+  net:d=>{if(!D)return;D.m.push(row(d.p));if(D.m.length>180)D.m.shift();drawNet();}
+});
+</script>
+</body></html>

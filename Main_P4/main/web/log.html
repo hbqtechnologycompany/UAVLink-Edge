@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nhật ký - UAVLink P4</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/style.css"></head>
+<body data-tab="Cài đặt">
+<header class="nav" id="nav"></header>
+<div class="container"><div class="panels">
+  <div class="panel"><h2>Trạng thái hệ thống</h2><div class="status-grid">
+    <div class="status-item"><div class="status-label">IP hiện tại</div><div id="ip" class="status-value">...</div></div>
+    <div class="status-item"><div class="status-label">Đăng nhập server</div><div id="auth" class="status-value">...</div></div>
+    <div class="status-item"><div class="status-label">IP trong VPN</div><div id="vpn" class="status-value">...</div></div>
+    <div class="status-item"><div class="status-label">Thời gian chạy</div><div id="up" class="status-value">...</div></div>
+    <div class="status-item"><div class="status-label">Phiên hết hạn lúc</div><div id="exp" class="status-value">—</div></div>
+    <div class="status-item"><div class="status-label">Làm mới phiên mỗi</div><div id="ref" class="status-value">—</div></div>
+    <div class="status-item"><div class="status-label">MAVLink gửi đi</div><div id="msg" class="status-value">...</div></div>
+    <div class="status-item"><div class="status-label">Băng thông MAVLink</div><div id="bps" class="status-value">...</div></div>
+  </div></div>
+  <div class="panel"><h2>Gói MAVLink gửi lên server</h2><div class="scroll"><table><thead><tr><th>Loại</th><th>Đã gửi</th><th>Lỗi gửi</th><th>Tỉ lệ lỗi</th></tr></thead><tbody id="pk"></tbody></table></div>
+    <h2 style="margin-top:20px">Gói MAVLink nhận từ server</h2><table><thead><tr><th>Loại</th><th>Đã nhận</th></tr></thead><tbody id="dn"></tbody></table></div>
+  <div class="panel full"><h2>Nhật ký trực tiếp</h2><div id="logs" class="logs"></div></div>
+</div></div>
+<script src="/app.js"></script>
+<script>
+const NAME={0:"HEARTBEAT",1:"SYS_STATUS",30:"ATTITUDE",31:"ATTITUDE_QUATERNION",105:"HIGHRES_IMU",141:"ALTITUDE",241:"VIBRATION",42996:"CAMERA_CONTROL",42997:"CAMERA_STATUS",76:"COMMAND_LONG",20:"PARAM_REQUEST_READ",21:"PARAM_REQUEST_LIST",66:"REQUEST_DATA_STREAM",11:"SET_MODE",111:"TIMESYNC",251:"NAMED_VALUE_FLOAT",42999:"SESSION_KEEPALIVE"};
+live(s=>{
+  if(!s)return;
+  text("ip",s.eth?s.eth+" (dây)":s.wifi.ip);text("auth",s.server.on?s.server.state:"Đang tắt",isOn(s)?"status-ok":"status-warn");
+  text("vpn",s.server.vpn||"—",s.server.vpn?"status-ok":"");text("up",uptime(s.uptime));
+});
+let lastLog="";
+const logs=async()=>{if(!document.hidden)try{showLog(await(await fetch("/api/log",{cache:"no-store",signal:AbortSignal.timeout(4000)})).json());}catch(e){}setTimeout(logs,1000);};
+function showLog(s){
+  if(!s)return;
+  text("exp",s.expires?new Date(s.expires*1000).toLocaleTimeString("vi-VN"):"—");text("ref",s.refresh?s.refresh+" giây":"—");
+  text("msg",s.rate.toFixed(1)+" msg/s",s.rate>0?"status-ok":"status-err");text("bps",rate(s.bps));
+  $("dn").innerHTML=s.down.map(([id,n])=>`<tr><td>${NAME[id]||"Loại "+id}</td><td>${n}</td></tr>`).join("")||"<tr><td>Chưa nhận gói nào</td><td></td></tr>";
+  $("pk").innerHTML=s.packets.map(([id,ok,bad])=>`<tr><td>${NAME[id]||id}</td><td>${ok}</td><td class="${bad?"status-err":""}">${bad}</td><td class="${bad?"status-err":""}">${(bad*100/Math.max(1,ok+bad)).toFixed(1)}%</td></tr>`).join("");
+  const key=s.logs.length+(s.logs[s.logs.length-1]||"");if(key===lastLog)return;lastLog=key;
+  const boot=Date.now()-s.uptime_ms;
+  $("logs").innerHTML=s.logs.slice().reverse().map(l=>{
+    const m=l.match(/^([IWE]) \((\d+)\) (.*)$/);if(!m)return"";
+    return`<div class="log-${m[1]}"><span>${new Date(boot+ +m[2]).toLocaleTimeString("vi-VN")}</span><span>${esc(m[3])}</span></div>`;
+  }).join("");
+}
+logs();
+</script>
+</body></html>

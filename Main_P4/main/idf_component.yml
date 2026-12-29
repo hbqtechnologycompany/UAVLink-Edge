@@ -1,0 +1,9 @@
+dependencies:
+  idf: ">=6.0"
+  # Phai cung phien ban voi firmware C6 trong ../../WIFI_ESP32C6_Mini
+  espressif/esp_hosted: "==2.13.1"
+  espressif/esp_wifi_remote: "==1.6.3"  # ban >=1.6.4 keo bo giai sang esp_hosted 3.x
+  # Camera OV5647 (MIPI-CSI) + ISP + H.264 phan cung
+  espressif/esp_video: "==2.6.0"
+  # WireGuard (VPN toi server doi bay); keo theo libsodium
+  esphome/wireguard: "==0.4.9"

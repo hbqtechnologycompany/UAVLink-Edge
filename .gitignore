@@ -1,0 +1,9 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+.cache/
+dependencies.lock.old
+.codex/
+.vscode/
+__pycache__/

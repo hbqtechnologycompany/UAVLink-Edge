@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SecureToken Manager - UAVLink P4</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/style.css"></head>
+<body data-tab="Kết nối">
+<header class="nav" id="nav"></header>
+<div class="container"><div class="actions" style="justify-content:space-between;margin-bottom:16px">
+  <div class="actions"><button class="btn btn-secondary btn-sm on" data-v="keys">Mã truy cập</button><button class="btn btn-secondary btn-sm" data-v="hist">Lịch sử</button></div><button class="btn" id="new">+ Tạo mã mới</button></div>
+    <div id="keys"><p class="muted">Đưa mã này cho người điều khiển để nhập vào phần mềm của server. Mỗi drone chỉ có một mã hoạt động tại một thời điểm.</p><div class="box scroll" style="margin-top:12px" id="ktab"><div class="empty">Đang hỏi server...</div></div></div>
+    <div class="hidden" id="hist"><p class="muted">Các mã đã thấy trên trình duyệt này.</p><div class="box scroll" style="margin-top:12px" id="htab"></div></div>
+</div>
+<div class="modal" id="create"><div class="modal-content" style="max-width:500px"><div class="modal-header"><span class="modal-title">Tạo mã truy cập mới</span><button class="close-btn" onclick="closeModal('create')">×</button></div>
+  <label class="form-label">Thời hạn hiệu lực</label>
+  <div style="display:flex;gap:1rem"><div style="flex:1"><input class="form-input mono" id="days" type="number" min="0" max="30" value="1"><span class="muted">ngày</span></div><div style="flex:1"><input class="form-input mono" id="hrs" type="number" min="0" max="23" value="0"><span class="muted">giờ</span></div></div>
+  <p class="muted" style="margin:1rem 0">Tối thiểu 1 giờ, tối đa 30 ngày.<span id="replace" class="hidden"> Mã đang có sẽ bị huỷ và thay bằng mã mới.</span></p>
+  <div class="actions" style="justify-content:flex-end"><button class="btn btn-secondary" onclick="closeModal('create')">Huỷ bỏ</button><button class="btn" id="make">Tạo mã</button></div></div></div>
+<script src="/app.js"></script>
+<script>
+let shown=false,S=null,H=[],busy=false;try{H=JSON.parse(localStorage.getItem("keys")||"[]");H.forEach(x=>{if(x.user&&!x.user.includes("•"))x.user=x.user.slice(0,8)+"-••••";});}catch(e){}
+all("[data-v]").forEach(b=>b.onclick=()=>{
+  all("[data-v]").forEach(x=>x.classList.toggle("on",x===b));["keys","hist"].forEach(v=>$(v).classList.toggle("hidden",v!==b.dataset.v));
+});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+/* Gửi yêu cầu rồi chờ board nhận trả lời của server. */
+async function key(op,done){
+  await cmd("server key "+op);
+  for(let i=0;i<12;i++){await sleep(700);try{S.key=await getKey();}catch(e){continue;}if(done(S.key))break;}
+  draw();return S?S.key:null;
+}
+$("new").onclick=()=>{$("replace").classList.toggle("hidden",!S?.key.value);openModal("create");};
+$("make").onclick=async()=>{
+  const h=($("days").value|0)*24+($("hrs").value|0);if(h<1||h>720)return notify("Thời hạn phải từ 1 giờ đến 30 ngày",true);
+  $("make").disabled=busy=true;$("make").textContent="Đang tạo...";
+  const old=S.key.value;if(old)await key("delete",k=>!k.value);
+  const k=await key(h,k=>k.value&&k.value!==old);
+  $("make").disabled=busy=false;$("make").textContent="Tạo mã";closeModal("create");
+  if(k&&k.value&&k.value!==old){shown=true;draw();notify("Đã tạo mã mới");}else notify(k?k.msg:"Board không trả lời",true);
+};
+async function revoke(){if(!confirm("Huỷ mã này? Người đang dùng sẽ mất quyền truy cập."))return;busy=true;const k=await key("delete",k=>!k.value);busy=false;notify(k&&!k.value?"Đã huỷ mã":k?.msg||"Board không trả lời",!!(k&&k.value));}
+function draw(){
+  if(!S)return;const k=S.key,on=isOn(S);$("new").disabled=!on;
+  let cur=H.find(x=>x.value===k.value);
+  if(k.value){if(!cur)H.unshift(cur={value:k.value,created:k.created,expires:k.expires});cur.user=k.user||cur.user;cur.closed=0;}
+  if(on&&(k.value||k.status==="none"||k.msg==="Đã xoá mã"))H.forEach(x=>{if(x.value!==k.value&&!x.closed)x.closed=Math.min(Date.now()/1000,x.expires);});
+  H=H.slice(0,50);localStorage.setItem("keys",JSON.stringify(H));
+  if(!on)$("ktab").innerHTML=`<div class="empty"><h3>Chưa kết nối server</h3><p>${esc(S.server.state)}</p><br><a class="btn" href="connect.html">Mở Connection Settings</a></div>`;
+  else if(!k.value)$("ktab").innerHTML='<div class="empty"><h3>Chưa có mã truy cập nào</h3><p>Bấm "Tạo mã mới" để cấp quyền điều khiển drone này.</p></div>';
+  else{
+    $("ktab").innerHTML=`<table><thead><tr><th>Mã truy cập</th><th>Trạng thái</th><th>Ngày tạo</th><th>Hết hạn</th><th></th></tr></thead><tbody><tr>
+      <td><span class="key">${esc(shown?k.value:hide(k.value))}</span><br><button class="btn btn-secondary btn-sm" id="eye">${shown?"Ẩn":"Hiện"}</button> <button class="btn btn-secondary btn-sm" id="cp">Sao chép</button><br><span class="tag">Đang hiệu lực</span></td>
+      <td>${k.status==="connected"?'<span class="status-ok">✓ Đang có người dùng</span><br><span class="muted">'+esc(k.user)+"</span>":'<span class="muted">◷ Chờ người dùng nhập mã</span>'}</td>
+      <td>${dateOf(k.created)}</td><td>${dateOf(k.expires)}<br><span style="color:#b45309">${left(k.expires)}</span></td>
+      <td><button class="btn btn-danger btn-sm" id="rv">Huỷ mã</button></td></tr></tbody></table>`;
+    $("eye").onclick=()=>{shown=!shown;draw();};$("cp").onclick=()=>copyText(k.value);$("rv").onclick=revoke;
+  }
+  const old=H.filter(x=>x.closed);
+  $("htab").innerHTML=old.length?`<table><thead><tr><th>Mã</th><th>Trạng thái</th><th>Ngày tạo</th><th>Ngày đóng</th><th>Người dùng</th></tr></thead><tbody>${old.map(x=>`<tr><td>${esc(hide(x.value))}</td><td><span class="tag off">${x.closed>=x.expires?"Hết hạn":"Đã huỷ"}</span></td><td>${dateOf(x.created)}</td><td>${dateOf(x.closed)}</td><td>${esc(x.user||"—")}</td></tr>`).join("")}</tbody></table>`:'<div class="empty">Chưa có lịch sử.</div>';
+}
+let asked=0;
+live(async s=>{if(!s||busy||Date.now()-asked<3000)return;asked=Date.now();try{s.key=await getKey();}catch(e){return;}S=s;draw();});
+setInterval(()=>{if(S&&isOn(S)&&!busy&&!document.hidden)cmd("server key show");},15000);
+</script>
+</body></html>

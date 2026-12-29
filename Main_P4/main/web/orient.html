@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Thiết lập cảm biến - UAVLink P4</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/style.css">
+<style>
+.qg{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}
+.side{padding:8px}
+.side button{display:flex;align-items:center;gap:10px;width:100%;padding:11px 12px;border:0;border-radius:8px;background:none;font:500 14px var(--sans);color:var(--ink);cursor:pointer;text-align:left}
+.side button.on{background:var(--main);color:#fff}
+.side i{width:11px;height:11px;border-radius:50%;flex:none;background:var(--err)}.side i.ok{background:#22c55e}
+.side small{display:block;font-weight:400;opacity:.75;font-size:12px}
+.how{background:var(--bg);border-radius:8px;padding:12px 14px;margin-bottom:14px;font-size:15px}
+#att{height:250px}
+.pose{font-size:17px;font-weight:600;text-align:center;margin-bottom:4px}
+.nums{text-align:center;font:13px var(--mono);color:var(--mute);margin-bottom:12px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+.tile{border:3px solid #fca5a5;border-radius:10px;text-align:center;padding:6px 4px 8px;font-size:13px;font-weight:600}
+.tile canvas{height:84px}
+.tile span{display:block;font-weight:400;font-size:12px;color:var(--mute)}
+.tile.now{border-color:#eab308;background:#fefce8}
+.tile.done{border-color:#22c55e;background:#f0fdf4}
+.prog{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:10px 0}.prog u{display:block;height:100%;width:0;background:var(--main)}
+.bar{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:6px}.bar span{width:150px;flex:none}
+.bar i{flex:1;height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar u{display:block;height:100%;width:0;background:var(--main)}
+.msg{margin-top:10px;font-weight:600}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:8px;background:var(--bg);margin-top:6px}
+@media(max-width:760px){.qg{grid-template-columns:minmax(0,1fr)}.side{display:grid;grid-template-columns:1fr 1fr;gap:4px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#att{height:190px}}
+</style></head>
+<body data-tab="Cài đặt">
+<header class="nav" id="nav"></header>
+<main class="container"><div class="qg">
+  <aside class="panel side" id="side"></aside>
+  <section class="panel">
+    <div class="how" id="how"></div>
+    <canvas id="att"></canvas><div class="pose" id="pose">Đang đọc...</div><div class="nums" id="nums">&nbsp;</div>
+
+    <div data-p="0" class="hidden">
+      <div class="actions"><button class="btn" id="go1">1. Đã đặt phẳng</button><button class="btn" id="go2">2. Đang nhấc mũi</button></div>
+      <div class="msg" id="m0"></div></div>
+
+    <div data-p="1" class="hidden">
+      <button class="btn" id="goG">Hiệu chuẩn con quay</button><div class="prog"><u id="pg"></u></div><div class="msg" id="m1"></div></div>
+
+    <div data-p="2" class="hidden">
+      <button class="btn" id="goA">Bắt đầu hiệu chuẩn gia tốc</button>
+      <div class="tiles" id="tiles"></div><div class="msg" id="m2"></div></div>
+
+    <div data-p="3" class="hidden">
+      <div class="actions"><button class="btn" id="goM">Hiệu chuẩn la bàn (60 giây)</button></div><div class="prog"><u id="pm"></u></div><div class="msg" id="m3"></div></div>
+
+    <div data-p="4" class="hidden">
+      <div class="actions"><button class="btn" id="goC">So hướng cảm biến</button><button class="btn btn-secondary hidden" id="apply">Áp dụng hướng đề xuất</button></div>
+      <div class="bar"><span>Nghiêng trái, phải</span><i><u id="px"></u></i></div>
+      <div class="bar"><span>Ngẩng, chúi mũi</span><i><u id="py"></u></i></div>
+      <div class="bar"><span>Quay quanh trục đứng</span><i><u id="pz"></u></i></div>
+      <div class="row"><span>IMU 2 so với IMU 1</span><b id="b1">—</b></div>
+      <div class="row"><span>La bàn so với IMU 1</span><b id="b2">—</b></div>
+      <div class="msg" id="m4"></div>
+      <button class="btn btn-danger btn-sm" id="reset" style="margin-top:14px">Xoá cài đặt hướng</button></div>
+  </section>
+</div></main>
+<script src="/app.js"></script>
+<script>
+const $$=(s)=>[...document.querySelectorAll(s)];
+const STEPS=[
+ ["Hướng lắp mạch","Đặt mạch đúng tư thế lắp rồi bấm nút 1. Sau đó nhấc cạnh muốn làm MŨI lên khoảng 45°, giữ yên và bấm nút 2."],
+ ["Con quay hồi chuyển","Đặt mạch nằm yên trên bàn, không chạm vào, rồi bấm nút. Mất 5 giây."],
+ ["Gia tốc kế","Bấm Bắt đầu, rồi đặt mạch lần lượt theo từng hình đỏ và giữ yên. Board tự ghi, hình chuyển xanh là xong mặt đó."],
+ ["La bàn","Bấm nút rồi xoay mạch theo mọi hướng cho đến hết giờ. Tránh xa laptop, sắt thép, loa."],
+ ["Hướng cảm biến","Kiểm IMU 2 và la bàn có cùng hướng với IMU 1 không. Bấm nút rồi xoay chậm cho ba thanh đầy."]];
+/* mặt theo trục thân: +x -x +y -y +z -z */
+const FACE=[["Mũi chĩa lên",0,90],["Mũi chĩa xuống",0,-90],["Nghiêng trái 90°",-90,0],["Nghiêng phải 90°",90,0],["Lật úp",180,0],["Nằm phẳng",0,0]];
+const ORDER=[5,4,2,3,0,1],ST=[["Chưa kiểm","muted"],["✔ Cùng hướng","status-ok"],["▲ Đang lệch","status-warn"],["✖ Chưa kết luận","status-err"]];
+let cur=0,o=null,last=[],accel=false,busy=false;
+const say=(id,t,c)=>{const e=$(id);e.textContent=t;e.className="msg "+(c||"");};
+$("side").innerHTML=STEPS.map((s,i)=>`<button data-s="${i}"><i></i><span>${s[0]}<small></small></span></button>`).join("");
+$("tiles").innerHTML=ORDER.map(f=>`<div class="tile" id="t${f}"><canvas id="c${f}"></canvas>${FACE[f][0]}<span>Chưa ghi</span></div>`).join("");
+function open(i){cur=i;$$("[data-s]").forEach(b=>b.classList.toggle("on",+b.dataset.s===i));$$("[data-p]").forEach(p=>p.classList.toggle("hidden",+p.dataset.p!==i));$("how").textContent=STEPS[i][1];
+  if(i===2)ORDER.forEach(f=>attitude("c"+f,[FACE[f][1],FACE[f][2]]));}
+$$("[data-s]").forEach(b=>b.onclick=()=>open(+b.dataset.s));
+function dots(){
+  const ok=[o.ok&1,o.cal&1,o.cal&2,o.cal&4,(o.ok&6)===6];
+  $$("[data-s]").forEach((b,i)=>{b.querySelector("i").className=ok[i]?"ok":"";b.querySelector("small").textContent=ok[i]?"Đã xong":"Cần làm";});
+}
+function faceOf(a){let k=0;for(let i=1;i<3;i++)if(Math.abs(a[i])>Math.abs(a[k]))k=i;return Math.abs(a[k])<9?-1:2*k+(a[k]<0?1:0);}
+function still(a){last.push(a);if(last.length>15)last.shift();return last.length===15&&last.every(b=>b.every((v,i)=>Math.abs(v-a[i])<.6));}
+const NAME=(r,p)=>Math.abs(r)>150&&Math.abs(p)<30?"Đang nằm úp":Math.abs(r)<10&&Math.abs(p)<10?"Đang nằm phẳng":
+  [Math.abs(p)>=10?(p>0?"ngẩng mũi ":"chúi mũi ")+Math.round(Math.abs(p))+"°":"",Math.abs(r)>=10?(r>0?"nghiêng phải ":"nghiêng trái ")+Math.round(Math.abs(r))+"°":""].filter(x=>x).join(", ");
+async function show(s){
+  const i=s.imu;if(!i.live){$("pose").textContent="Không nhận được IMU";return;}
+  attitude("att",i.rpy);$("pose").textContent=NAME(i.rpy[0],i.rpy[1]);$("nums").textContent=`roll ${i.rpy[0].toFixed(0)}°  pitch ${i.rpy[1].toFixed(0)}°`;
+  if(!i.or)return;o=i.or;dots();
+  $("b1").textContent=ST[o.st[0]][0];$("b1").className=ST[o.st[0]][1];$("b2").textContent=ST[o.st[1]][0];$("b2").className=ST[o.st[1]][1];
+  $("apply").classList.toggle("hidden",o.st[0]!==2&&o.st[1]!==2);
+  if(o.run)["px","py","pz"].forEach((id,k)=>$(id).style.width=o.p[k]+"%");
+  const f=faceOf(i.a),quiet=still(i.a);
+  ORDER.forEach(n=>{const done=o.face>>n&1,t=$("t"+n);t.className="tile"+(done?" done":accel&&f===n?" now":"");t.querySelector("span").textContent=done?"Đã ghi":accel&&f===n?(busy?"Đang ghi, giữ yên":"Giữ yên..."):"Chưa ghi";});
+  if(accel&&!busy&&f>=0&&quiet&&!(o.face>>f&1)){
+    busy=true;say("m2","Đang ghi mặt này, giữ yên...","status-warn");const t=await cmd("cal accel")||"";busy=false;last=[];
+    if(t.includes("Da luu")){accel=false;$("goA").disabled=false;say("m2","Xong: đã hiệu chuẩn gia tốc đủ 6 mặt.","status-ok");}
+    else if(t.includes("Da ghi mat"))say("m2","Đã ghi. Chuyển sang mặt khác còn đỏ.","status-ok");
+    else if(t.includes("khong hop le")){accel=false;$("goA").disabled=false;say("m2","Số đo không hợp lệ, bấm Bắt đầu làm lại.","status-err");}
+    else say("m2","Chưa ghi được: đặt thẳng mặt đó và giữ yên.","status-err");
+  }
+}
+function countdown(bar,sec){const t0=Date.now();const id=setInterval(()=>{$(bar).style.width=Math.min(100,(Date.now()-t0)/(sec*10))+"%";},300);return ok=>{clearInterval(id);$(bar).style.width=ok?"100%":"0";};}
+async function timed(btn,bar,out,sec,line,good,okText,badText){
+  $(btn).disabled=true;say(out,"Đang đo...","status-warn");const stop=countdown(bar,sec);const t=await cmd(line)||"";const ok=t.includes(good);stop(ok);
+  say(out,ok?okText:badText,ok?"status-ok":"status-err");$(btn).disabled=false;
+}
+$("goG").onclick=()=>timed("goG","pg","m1",5,"cal gyro","Da luu","Xong: đã hiệu chuẩn con quay.","Không xong: mạch bị rung hoặc chạm vào. Đặt yên rồi bấm lại.");
+$("goM").onclick=()=>timed("goM","pm","m3",61,"cal mag 60","Da luu","Xong: đã hiệu chuẩn la bàn.","Chưa đạt: xoay đủ mọi hướng và tránh xa kim loại rồi làm lại.");
+$("goA").onclick=()=>{accel=true;last=[];$("goA").disabled=true;say("m2","Đặt mạch theo một hình đỏ rồi giữ yên.");};
+const NOSE=[["Da ghi mat tren","Đã ghi mặt trên. Giờ nhấc cạnh mũi lên rồi bấm nút 2.",1],["Da xac nhan mui","Xong: đã nhận mũi và mặt trên.",1],["Mach dang lac","Mạch đang lắc, giữ yên rồi bấm lại."],["Lam buoc 1","Bấm nút 1 trước."],["Chua thay nhac len","Chưa thấy nhấc lên, nhấc cao hơn rồi bấm lại."],["khong thang","Cạnh nhấc bị chéo, làm lại từ nút 1."]];
+async function nose(line){say("m0","Đang đọc 1 giây, giữ yên...","status-warn");const t=await cmd(line)||"",m=NOSE.find(x=>t.includes(x[0]));say("m0",m?m[1]:t||"Board không trả lời",m&&m[2]?"status-ok":"status-err");}
+$("go1").onclick=()=>nose("orient level");$("go2").onclick=()=>nose("orient nose");
+$("goC").onclick=async()=>{
+  $("goC").disabled=true;["px","py","pz"].forEach(id=>$(id).style.width="0");say("m4","Đang dò, xoay mạch chậm theo cả 3 kiểu...","status-warn");
+  const t=await cmd("orient check 30")||"";$("goC").disabled=false;
+  const low=t.includes("chua du"),bad=t.includes("khong ket luan"),diff=t.includes("DANG LECH");
+  say("m4",!t?"Board không trả lời":low?"Chưa đủ chuyển động, bấm lại rồi xoay đủ cả 3 kiểu.":diff?"Có cảm biến đang lệch, bấm Áp dụng.":bad?"Chưa kết luận được, đổi chỗ xa sắt thép rồi dò lại.":"Xong: các cảm biến cùng hướng.",!t||low||bad?"status-err":diff?"status-warn":"status-ok");
+};
+$("apply").onclick=async()=>{await cmd("orient apply");say("m4","Đã áp dụng hướng đề xuất.","status-ok");};
+$("reset").onclick=async()=>{if(confirm("Xoá cài đặt hướng?")){await cmd("orient reset");say("m4","Đã xoá.");}};
+open(0);
+live(s=>{if(!s)$("pose").textContent="Mất liên lạc với board";},{imu:show});
+</script>
+</body></html>

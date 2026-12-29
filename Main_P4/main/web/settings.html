@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cài đặt cơ bản - UAVLink P4</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/style.css"></head>
+<body data-tab="Cài đặt">
+<header class="nav" id="nav"></header>
+<div class="container"><div class="settings-grid">
+  <div class="card"><div class="card-title">Camera OV5647</div><div class="card-desc">Chọn chất lượng video H.264 cho dashboard và luồng đẩy lên server.</div><div class="card-actions"><button class="btn" onclick="openModal('mCam')">Cấu hình</button><a class="btn btn-secondary" href="camera.html">Xem hình</a></div><div class="pill" id="sCam">...</div></div>
+  <div class="card"><div class="card-title">Thiết lập cảm biến</div><div class="card-desc">Hướng lắp mạch, hiệu chuẩn con quay, gia tốc, la bàn. Làm theo hình hướng dẫn.</div><div class="card-actions"><a class="btn" href="orient.html">Mở trang thiết lập</a></div></div>
+  <div class="card"><div class="card-title">Board ESP32-P4</div><div class="card-desc">Gửi lệnh trực tiếp xuống board hoặc khởi động lại.</div><div class="card-actions"><button class="btn btn-secondary" onclick="openModal('mCon')">Dòng lệnh</button><button class="btn btn-danger" id="reboot">Khởi động lại</button></div><div class="pill" id="sSys">...</div></div>
+  <div class="card"><div class="card-title">Nhật ký</div><div class="card-desc">Thống kê gói MAVLink, phiên đăng nhập server và nhật ký trực tiếp của board.</div><div class="card-actions"><a class="btn btn-secondary" href="log.html">Mở nhật ký</a></div></div>
+</div></div>
+<div class="modal" id="mCam"><div class="modal-content"><div class="modal-header"><span class="modal-title">Cấu hình camera</span><button class="close-btn" onclick="closeModal('mCam')">×</button></div>
+  <div class="form-group"><label class="form-label">Bitrate: <span id="kv" class="mono"></span> kbit/s</label><input type="range" id="kb" min="500" max="8000" step="250" style="width:100%"></div>
+  <p class="muted" style="margin-bottom:1rem">Hình 800×640, tối đa 20 fps. Sóng Wi-Fi yếu thì giảm bitrate.</p>
+  <div class="actions"><button class="btn" id="kset">Lưu</button><button class="btn btn-secondary" onclick="closeModal('mCam')">Đóng</button></div></div></div>
+<div class="modal" id="mOut"><div class="modal-content"><div class="modal-header"><span class="modal-title" id="oT"></span><button class="close-btn" onclick="closeModal('mOut')">×</button></div><div class="output-box" id="out" style="margin-top:0"></div></div></div>
+<div class="modal" id="mCon"><div class="modal-content" style="max-width:800px"><div class="modal-header"><span class="modal-title">Dòng lệnh</span><button class="close-btn" onclick="closeModal('mCon')">×</button></div>
+  <div class="actions" style="margin-bottom:1rem"><button class="btn btn-secondary btn-sm" data-c="status">status</button><button class="btn btn-secondary btn-sm" data-c="server">server</button><button class="btn btn-secondary btn-sm" data-c="camera status">camera status</button><button class="btn btn-secondary btn-sm" data-c="wifi">wifi</button></div>
+  <form class="actions" id="cf"><input class="form-input mono" id="line" style="flex:1" placeholder="Nhập lệnh"><button class="btn">Gửi</button></form><div class="output-box" id="con">Kết quả hiện ở đây</div></div></div>
+<script src="/app.js"></script>
+<script>
+const runCal=(c,t)=>{$("oT").textContent=t;cmd(c,"out");};
+$("reboot").onclick=()=>{if(confirm("Khởi động lại board?")){cmd("reboot");notify("Board đang khởi động lại, chờ khoảng 15 giây");}};
+$("kb").oninput=()=>$("kv").textContent=$("kb").value;
+$("kset").onclick=async()=>{const t=await cmd("camera bitrate "+$("kb").value);notify(t==="ESP_OK"?"Đã đặt "+$("kb").value+" kbit/s":"Lỗi: "+t,t!=="ESP_OK");closeModal("mCam");};
+all("[data-c]").forEach(b=>b.onclick=()=>cmd(b.dataset.c,"con"));
+$("cf").onsubmit=e=>{e.preventDefault();if($("line").value.trim())cmd($("line").value.trim(),"con");};
+const pill=(e,t,c)=>{e.textContent=t;e.className=e.className.replace(/ (ok|err|warn)\b/g,"")+" "+c;};
+let first=true;
+live(s=>{
+  if(!s)return;
+  if(first){first=false;$("kb").value=s.cam.bitrate;$("kv").textContent=s.cam.bitrate;}
+  pill($("sCam"),s.cam.ok?"Hoạt động • "+s.cam.bitrate+" kbit/s":"Không thấy camera",s.cam.ok?"ok":"err");
+  all(".sImu").forEach(e=>pill(e,s.imu.live?"IMU sẵn sàng":"Chưa lắp IMU",s.imu.live?"ok":"err"));all(".need").forEach(b=>b.disabled=!s.imu.live);
+  pill($("sSys"),"Chạy "+uptime(s.uptime)+" • RAM trống "+(s.ram/1024).toFixed(0)+" KB","");
+});
+</script>
+</body></html>

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cảm biến IMU - UAVLink P4</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/style.css"></head>
+<body data-tab="Cảm biến">
+<header class="nav" id="nav"></header>
+<div class="container">
+  <div id="warn" class="pill err hidden" style="display:block;margin:0 0 1.5rem;padding:1rem">Chưa thấy IMU. Lắp module HBQ_IMU_A rồi khởi động lại board. Số liệu và đồ thị sẽ tự hiện.</div>
+  <div class="panels">
+  <div class="panel"><h2>Tư thế (EKF2)</h2><canvas id="att" style="height:300px;"></canvas>
+    <div class="status-grid" style="grid-template-columns:repeat(3,1fr);margin-top:1rem">
+      <div class="status-item"><div class="status-label">Roll</div><div id="r0" class="status-value">—</div></div>
+      <div class="status-item"><div class="status-label">Pitch</div><div id="r1" class="status-value">—</div></div>
+      <div class="status-item"><div class="status-label">Yaw</div><div id="r2" class="status-value">—</div></div></div></div>
+  <div class="panel"><h2>Tình trạng cảm biến</h2><table><tbody id="sens"></tbody></table>
+    <div class="status-grid" style="margin-top:1rem">
+      <div class="status-item"><div class="status-label">Độ cao áp kế</div><div id="alt" class="status-value">—</div></div>
+      <div class="status-item"><div class="status-label">Áp suất</div><div id="prs" class="status-value">—</div></div>
+      <div class="status-item"><div class="status-label">Nhiệt độ</div><div id="tmp" class="status-value">—</div></div></div>
+    <div class="actions" style="margin-top:1rem"><a class="btn" href="orient.html">Thiết lập cảm biến</a></div></div>
+  </div></div>
+<script src="/app.js"></script>
+<script>
+let rpy=[0,0,0];
+const LABEL={IMU0:"IMU trên CS1",IMU1:"IMU trên CS2",IIS3DWB:"Đo rung (IIS3DWB)","La bàn":"La bàn (IIS2MDC)",BMP581:"Áp kế (BMP581)",ICP20100:"Áp kế dự phòng (ICP-20100)"};
+live(s=>{
+  if(!s)return;$("warn").classList.toggle("hidden",s.imu.live);const chip={IMU0:s.chips[0],IMU1:s.chips[1]};
+  $("sens").innerHTML=Object.entries(s.sensors).map(([k,v])=>`<tr><td style="font-family:var(--sans)">${LABEL[k]||k}${chip[k]?" ("+chip[k]+")":""}</td><td class="${v?"status-ok":"status-err"}">${v?"Hoạt động":"Không thấy"}</td></tr>`).join("");
+},{imu:s=>{
+  const i=s.imu,baro=s.sensors.BMP581||s.sensors.ICP20100;if(i.live)rpy=i.rpy;
+  [0,1,2].forEach(k=>text("r"+k,i.live?i.rpy[k].toFixed(1)+"°":"—"));
+  text("alt",i.live&&baro?i.alt.toFixed(1)+" m":"—");text("prs",i.live&&baro?i.press.toFixed(1)+" hPa":"—");text("tmp",i.live?i.temp.toFixed(1)+" °C":"—");
+  attitude("att",rpy);
+}});
+</script>
+</body></html>

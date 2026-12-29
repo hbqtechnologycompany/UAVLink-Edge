@@ -1,0 +1,111 @@
+menu "UAVLink P4"
+
+    config UAVLINK_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            De trong thi khong ket noi Wi-Fi.
+
+    config UAVLINK_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+
+    config UAVLINK_TB_URL
+        string "ThingsBoard: dia chi server"
+        default "http://iot.hbqsolution.com:8080"
+
+    config UAVLINK_ETH_IP
+        string "Ethernet IP tinh (phia Pixhawk)"
+        default "10.41.10.10"
+
+    config UAVLINK_ETH_NETMASK
+        string "Ethernet netmask"
+        default "255.255.255.0"
+
+
+    config UAVLINK_IMU_PIN_SCK
+        int "SPI SCK"
+        default 20
+
+    config UAVLINK_IMU_PIN_MOSI
+        int "SPI MOSI"
+        default 21
+
+    config UAVLINK_IMU_PIN_MISO
+        int "SPI MISO"
+        default 22
+
+    config UAVLINK_IMU_PIN_CS1
+        int "CS1 (ICM-42688-P)"
+        default 23
+
+    config UAVLINK_IMU_PIN_CS2
+        int "CS2 (ICM-45686)"
+        default 26
+
+    config UAVLINK_VIB_PIN_SCK
+        int "IIS3DWB SPI3 SCK"
+        default 4
+
+    config UAVLINK_VIB_PIN_MOSI
+        int "IIS3DWB SPI3 MOSI"
+        default 5
+
+    config UAVLINK_VIB_PIN_MISO
+        int "IIS3DWB SPI3 MISO"
+        default 33
+
+    config UAVLINK_VIB_PIN_CS
+        int "IIS3DWB CS"
+        default 2
+
+    config UAVLINK_I2C_PIN_SDA
+        int "I2C SDA"
+        default 7
+
+    config UAVLINK_I2C_PIN_SCL
+        int "I2C SCL"
+        default 8
+
+    config UAVLINK_IMU_SPI_HZ
+        int "IMU SPI clock (Hz)"
+        default 4000000
+
+    config UAVLINK_MAV_SYSID
+        int "MAVLink system id"
+        range 1 255
+        default 1
+
+    config UAVLINK_CAM_RTSP_URL
+        string "Camera: URL RTSP mac dinh"
+        default ""
+        help
+            Vi du rtsp://192.168.1.10:8554/<uuid>/cam0 (MediaMTX). De trong thi khong phat.
+            Lenh console "camera url ..." luu vao NVS va ghi de gia tri nay.
+
+    config UAVLINK_CAM_KBPS
+        int "Camera: bitrate (kbit/s)"
+        range 100 20000
+        default 4000
+
+    config UAVLINK_CAM_FPS
+        int "Camera: so khung/giay toi da khi phat"
+        range 5 50
+        default 30
+
+    config UAVLINK_CAM_HFLIP
+        bool "Camera: lat ngang"
+        default n
+
+    config UAVLINK_CAM_VFLIP
+        bool "Camera: lat doc"
+        default n
+
+    config UAVLINK_SIM_SENSORS
+        bool "Du lieu cam bien gia lap (khong can module IMU)"
+        default n
+        help
+            Board dung yen, nam ngang, mui huong Bac. Dung de kiem tra EKF2
+            chay dung tren P4 truoc khi dau cam bien that.
+
+endmenu

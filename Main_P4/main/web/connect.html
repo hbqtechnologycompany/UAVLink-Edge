@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connection Settings - UAVLink P4</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/style.css"></head>
+<body data-tab="Kết nối">
+<header class="nav" id="nav"></header>
+<div class="container">
+  <div class="status-overview">
+    <div class="panel"><div class="status-card-title">Server</div><div class="big" id="sv">...</div><div class="muted" id="svh"></div></div>
+    <div class="panel"><div class="status-card-title">VPN</div><div class="big" id="vp">...</div><div class="muted">WireGuard</div></div>
+    <div class="panel"><div class="status-card-title">Wi-Fi</div><div class="signal-bars" id="bars"><i></i><i></i><i></i><i></i><i></i></div><div class="muted" id="rs"></div></div>
+    <div class="panel"><div class="status-card-title">Mạng hiện tại</div><div class="big" id="ss" style="color:var(--main)">...</div><div class="muted" id="ip"></div></div>
+  </div>
+  <div class="section"><div class="section-title">Drone và server</div>
+    <div class="setting-row"><div><div class="setting-name">Kết nối server và VPN</div><div class="muted">Tự nối lại khi mất mạng hoặc khi board khởi động lại.</div></div><div class="toggle-switch" id="sw"></div></div>
+    <div class="setting-row"><div><div class="setting-name">Drone ID</div><div class="mono muted" id="uid">—</div></div><div class="actions" style="margin:0;align-items:center"><span class="pill" id="reg" style="margin:0"></span><button class="btn btn-secondary" id="again">Đăng ký lại</button></div></div>
+    <div class="output-box hidden" id="ao" style="margin-bottom:1rem"></div>
+    <div class="setting-row"><div><div class="setting-name">Mã truy cập</div><div class="mono muted" id="kv">—</div></div><a class="btn btn-secondary" href="tokens.html">Quản lý mã</a></div>
+    <button class="btn" onclick="openModal('mReg')">Đăng ký drone khác</button></div>
+  <div class="section"><div class="section-title">Wi-Fi</div>
+    <button class="btn btn-secondary" id="scan">Quét mạng</button><div class="nets hidden" id="nets"></div>
+    <div class="form-group" style="margin-top:1.25rem"><label class="form-label">Tên mạng (SSID)</label><input class="form-input" id="ssid" maxlength="32"></div>
+    <div class="form-group"><label class="form-label">Mật khẩu</label><input class="form-input" id="pass" type="password" maxlength="64"></div>
+    <button class="btn" id="join">Lưu và kết nối</button><div class="output-box hidden" id="jo"></div>
+    <p class="muted" style="margin-top:1rem">Board nhớ 5 mạng gần nhất và tự quay lại mạng cũ nếu mạng mới không vào được. Đến chỗ mới không có mạng quen thì cài bằng app HBQ qua Bluetooth.</p></div>
+</div>
+<div class="modal" id="mReg"><div class="modal-content"><div class="modal-header"><span class="modal-title">Đăng ký drone với server</span><button class="close-btn" onclick="closeModal('mReg')">×</button></div>
+  <div class="form-group"><label class="form-label">Drone ID</label><input class="form-input mono" id="uuid" maxlength="36" placeholder="Để trống thì board tự tạo ID mới"></div>
+  <div class="form-group"><label class="form-label">Địa chỉ server</label><input class="form-input mono" id="host"></div>
+  <div class="form-group"><label class="form-label">Shared secret của đội bay</label><input class="form-input" id="sec" type="password" maxlength="95" autocomplete="off"><div class="muted">Giống shared_secret trong config.yaml của CM5.</div></div>
+  <div class="actions"><button class="btn" id="go">Đăng ký và kết nối</button><button class="btn btn-secondary" onclick="closeModal('mReg')">Huỷ</button></div><div class="output-box hidden" id="ro"></div></div></div>
+<script src="/app.js"></script>
+<script>
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let S=null,first=true;
+$("sw").onclick=async()=>{const on=!$("sw").classList.contains("active");if(!on&&!confirm("Ngắt kết nối server và VPN?"))return;await cmd("server "+(on?"on":"off"));$("sw").classList.toggle("active",on);notify(on?"Đang kết nối server":"Đã tắt kết nối server");};
+$("scan").onclick=async()=>{
+  $("scan").disabled=true;$("scan").textContent="Đang quét...";const t=await cmd("wifi scan")||"";$("scan").disabled=false;$("scan").textContent="Quét mạng";
+  const n=[...t.matchAll(/^ {2}(.+?)\s+(-\d+) dBm\s+kenh (\d+)\s*$/gm)];$("nets").innerHTML="";$("nets").classList.remove("hidden");
+  n.forEach(m=>{const d=document.createElement("div");d.innerHTML=`<span>${esc(m[1])}</span><span class="muted">${m[2]} dBm • kênh ${m[3]}</span>`;d.onclick=()=>{$("ssid").value=m[1];$("pass").focus();};$("nets").appendChild(d);});
+  if(!n.length)$("nets").textContent="Không thấy mạng nào";
+};
+$("join").onclick=async()=>{
+  const n=$("ssid").value,p=$("pass").value;if(!n||p&&p.length<8)return notify("Nhập tên mạng; mật khẩu từ 8 ký tự (mạng mở thì để trống)",true);
+  if(!confirm(`Board sẽ chuyển sang mạng "${n}", địa chỉ trang này có thể thay đổi. Tiếp tục?`))return;
+  const o=$("jo");o.classList.remove("hidden");$("join").disabled=true;o.textContent="Đang chuyển sang "+n+"...";
+  await cmd("wifi "+quote(n)+(p?" "+quote(p):""));
+  let done=false;
+  for(let i=0;i<30&&!done;i++){
+    await sleep(1000);
+    if(S&&S.wifi.ssid===n&&S.wifi.rssi&&S.wifi.ip!=="0.0.0.0"&&i>2){done=true;o.textContent=`Đã vào mạng "${n}".\nĐịa chỉ mới của board: http://${S.wifi.ip}\nNối điện thoại vào mạng "${n}" rồi mở địa chỉ đó (nên chụp màn hình lại).`;}
+  }
+  if(!done)o.textContent=S&&S.wifi.err||`Không còn liên lạc được. Nối máy này vào "${n}"; địa chỉ mới của board xem trong app HBQ.`;
+  $("join").disabled=false;
+};
+$("go").onclick=async()=>{
+  const h=$("host").value.trim(),u=$("uuid").value.trim(),k=$("sec").value;
+  if(!/^\d+\.\d+\.\d+\.\d+$/.test(h)||!k||u&&u.length!==36)return notify("Kiểm tra lại: ID dài 36 ký tự, server là địa chỉ IP, và phải có shared secret",true);
+  const o=$("ro");o.classList.remove("hidden");$("go").disabled=true;
+  o.textContent="Đang lưu cấu hình...";const t=await cmd("server set "+h+" "+(u||"new")+" "+quote(k));$("sec").value="";
+  if(!t||!t.startsWith("ESP_OK")){o.textContent="Lỗi: "+t;$("go").disabled=false;return;}
+  await sleep(1500);await cmd("server register");
+  for(let i=0;i<45;i++){await sleep(1000);if(!S)continue;o.textContent=S.server.state;if(S.server.registered||S.server.state.startsWith("Lỗi"))break;}
+  if(S&&S.server.registered){await cmd("server on");for(let i=0;i<30&&!isOn(S);i++){await sleep(1000);o.textContent=S?S.server.state:"...";}if(isOn(S))o.textContent="Đã kết nối. IP trong VPN: "+S.server.vpn;}
+  $("go").disabled=false;
+};
+$("again").onclick=async()=>{
+  if(!S||!S.server.uuid)return notify("Chưa có Drone ID, dùng nút Đăng ký drone khác",true);
+  if(!confirm("Đăng ký lại Drone ID này với server? Kết nối sẽ ngắt vài giây. Nếu server từ chối thì khoá cũ vẫn giữ nguyên."))return;
+  const o=$("ao");o.classList.remove("hidden");$("again").disabled=true;o.textContent="Đang gửi yêu cầu đăng ký...";
+  await cmd("server register");let r="";
+  for(let i=0;i<30&&!r;i++){await sleep(1000);const t=S?S.server.state:"";if(t.startsWith("Đăng ký thành công")||t.startsWith("Lỗi đăng ký"))r=t;}
+  o.textContent=r||"Chưa thấy kết quả, xem Nhật ký trực tiếp ở trang MAVLink.";$("again").disabled=false;
+};
+live(s=>{
+  if(!s)return;S=s;const v=s.server,w=s.wifi,on=isOn(s);
+  $("sv").textContent=v.on?v.state:"Đang tắt";$("sv").style.color=on?"var(--ok)":"var(--warn)";$("svh").textContent=v.host||"Chưa cấu hình";
+  $("vp").textContent=v.vpn||"—";$("vp").style.color=v.vpn?"var(--ok)":"";
+  const b=w.rssi?w.rssi>-50?5:w.rssi>-60?4:w.rssi>-70?3:w.rssi>-80?2:1:0;all("#bars i").forEach((e,i)=>e.classList.toggle("active",i<b));$("rs").textContent=w.rssi?w.rssi+" dBm":"Chưa kết nối";
+  $("ss").textContent=w.ssid||"—";$("ip").textContent="IP "+w.ip;if(s.eth){$("ss").textContent="Ethernet";$("ip").textContent="IP "+s.eth;}$("sw").classList.toggle("active",!!v.on);
+  $("uid").textContent=v.uuid||"Chưa có";$("reg").textContent=v.registered?"Đã đăng ký":"Chưa đăng ký";$("reg").className="pill "+(v.registered?"ok":"warn");
+  $("kv").textContent=s.key.has?"Đang hiệu lực • "+left(s.key.expires):"Chưa có";
+  if(first){first=false;$("host").value=v.host;$("ssid").value=w.ssid;}
+});
+</script>
+</body></html>

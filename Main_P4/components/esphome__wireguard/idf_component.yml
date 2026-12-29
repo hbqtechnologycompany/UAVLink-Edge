@@ -1,0 +1,17 @@
+dependencies:
+  esphome/libsodium: ^1.10021.1
+description: WireGuard implementation for ESPHome
+files:
+  exclude:
+  - .github/**/*
+  - TODO.md
+  - tests/**/*
+  include:
+  - idf_component.yml
+license: BSD-3-Clause
+repository: git://github.com/esphome-libs/wireguard.git
+repository_info:
+  commit_sha: d28ada53064ef1dc5a28395be370eb01fc7b4a1b
+  path: .
+url: https://github.com/esphome-libs/wireguard
+version: 0.4.9
