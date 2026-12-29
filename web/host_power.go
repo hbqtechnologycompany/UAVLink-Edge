@@ -2,15 +2,19 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func registerHostPowerRoutes() {
@@ -56,46 +60,84 @@ func handleHostRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Trong container, script dưới đây sẽ bật lại bản native và giành cổng với container.
-	if inContainer() {
-		w.WriteHeader(http.StatusNotImplemented)
-		writePowerMessage(w, "Bản Docker: đăng ký bằng «docker compose run --rm dronebridge --register» (xem docker/frdm-imx93/README.md).")
-		return
-	}
-
-	stdin := append(append([]byte{}, pw...), '\n')
-	defer zeroBytes(stdin)
-
-	argv, err := hostSudoArgv("bash", "-lc",
-		"systemctl stop dronebridge >/dev/null 2>&1 || true; /opt/dronebridge/dronebridge --config /opt/dronebridge/config.yaml --register; systemctl start dronebridge")
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
+	if status, err := verifyHostPassword(pw); err != nil {
+		w.WriteHeader(status)
 		writePowerMessage(w, err.Error())
 		return
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdin = bytes.NewReader(stdin)
-	cmd.Env = sudoEnv()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	out, err := cmd.CombinedOutput()
-	defer zeroBytes(out)
-	if err != nil {
-		text := strings.ToLower(string(out))
-		if strings.Contains(text, "sorry") || strings.Contains(text, "password") {
-			w.WriteHeader(http.StatusUnauthorized)
-			writePowerMessage(w, "Mật khẩu không đúng.")
-			return
-		}
+	if err := runRegistration(pw); err != nil {
 		w.WriteHeader(http.StatusBadGateway)
-		writePowerMessage(w, "Không thể chạy lại quá trình đăng ký.")
+		writePowerMessage(w, "Đăng ký thất bại: "+err.Error())
 		return
 	}
 
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"success": true,
-		"message": "Đăng ký lại thành công. DroneBridge đã khởi động lại.",
-		"output":  strings.TrimSpace(string(out)),
+		"message": "Đăng ký thành công. DroneBridge đang khởi động lại.",
 	})
+	// Secret mới chỉ được nạp lúc khởi động. Thoát để Docker (restart: unless-stopped)
+	// hoặc systemd (Restart=always) chạy lại, sau khi trình duyệt đã nhận phản hồi.
+	time.AfterFunc(time.Second, func() { os.Exit(0) })
+}
+
+// verifyHostPassword checks the password against sudo on the host.
+func verifyHostPassword(pw []byte) (int, error) {
+	argv, err := hostSudoArgv("true")
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	if out, err := runWithPassword(context.Background(), argv, pw); err != nil {
+		log.Printf("[REGISTER] sudo check failed: %v: %s", err, strings.TrimSpace(string(out)))
+		return http.StatusUnauthorized, errors.New("Mật khẩu không đúng hoặc user không có quyền sudo.")
+	}
+	return http.StatusOK, nil
+}
+
+// runRegistration runs this same binary with --register. In a container the process is
+// already root and must stay inside it; natively sudo is needed to write .drone_secret.
+func runRegistration(pw []byte) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cfgPath, err := filepath.Abs(resolveAppConfigPath())
+	if err != nil {
+		return err
+	}
+	argv := []string{exe, "--config", cfgPath, "--register"}
+	if !inContainer() {
+		if argv, err = hostSudoArgv(argv...); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	out, err := runWithPassword(ctx, argv, pw)
+	if err == nil {
+		return nil
+	}
+	log.Printf("[REGISTER] failed: %v\n%s", err, out)
+	return errors.New(registrationFailure(string(out), err))
+}
+
+// registrationFailure picks the reason printed by main.go out of the child's log.
+func registrationFailure(out string, err error) string {
+	const marker = "Registration failed: "
+	if i := strings.LastIndex(out, marker); i >= 0 {
+		line, _, _ := strings.Cut(out[i+len(marker):], "\n")
+		return strings.TrimSpace(line)
+	}
+	return err.Error() + " (xem log dronebridge)"
+}
+
+func runWithPassword(ctx context.Context, argv []string, pw []byte) ([]byte, error) {
+	stdin := append(append([]byte{}, pw...), '\n')
+	defer zeroBytes(stdin)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin = bytes.NewReader(stdin)
+	cmd.Env = sudoEnv()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.CombinedOutput()
 }
 
 // handleHostPower runs reboot or poweroff. The password stays in the POST body

@@ -3,7 +3,7 @@ from processing.base import FrameMeta, FrameProcessor
 from .compat import create_aruco_detector
 from .detect import detect_frame
 from .marker import ensure_v2_templates, load_dictionary
-from .stability import StableTracker
+from processing.smooth_tracker import SmoothTracker as StableTracker
 
 
 class ArucoProcessor(FrameProcessor):

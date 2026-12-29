@@ -9,7 +9,7 @@ Nhánh `V1.5.0-IMX93` (từ `V1.5.0-cm5`) chạy UAVLink-Edge / DroneBridge trê
 |---|---|
 | Helper mạng dùng `ip` nếu có, ngược lại dùng `ifconfig`; chỉ dùng `sudo` khi không phải root | `forwarder/netcmd.go` (mới) |
 | `setupInterfaceIP`, `bringInterfaceUp` gọi helper trên | `forwarder/forwarder.go`, `forwarder/listener.go` |
-| Cấu hình mẫu cho board | `config.frdm-imx93.yaml` |
+| Cấu hình cho board (file duy nhất) | `config.yaml` |
 | Service systemd, script cài | `install/frdm-imx93/` |
 | Bảng điều khiển HDMI (GTK3, chạy trên Weston) | `install/frdm-imx93/hdmi_dashboard.py` + `hdmi-dashboard.service` |
 
@@ -21,7 +21,7 @@ systemctl start dronebridge hdmi-dashboard
 journalctl -u dronebridge -f
 ```
 
-Script cài đặt vào `/opt/dronebridge`, dùng `config.frdm-imx93.yaml` làm `config.yaml`
+Script cài đặt vào `/opt/dronebridge`, symlink `config.yaml` tới file ở gốc repo
 và bật hai service. Cần Go (aarch64) để build; cần còn trống vài trăm MB ở `/`.
 
 ## Bảng điều khiển HDMI
@@ -51,7 +51,7 @@ Giao diện web `http://<ip-board>:8080/dashboard.html` vẫn dùng bình thư�
 
 - Làm việc trên nhánh `V1.5.0-IMX93`, không commit vào `V1.5.0-cm5` để tránh lẫn với bản CM5.
 - Không commit: binary `dronebridge`, `.drone_secret`, `vpn_config.json` (đã có trong `.gitignore`).
-- `config.frdm-imx93.yaml` dùng `shared_secret` mặc định giống `config.yaml` upstream; không thêm secret riêng của thiết bị vào file này.
+- `config.yaml` dùng `shared_secret` mặc định giống upstream; không thêm secret riêng của thiết bị vào file này.
 
 ## Màn hình WaveShare 7" (1024x600) và Weston 1280x720
 

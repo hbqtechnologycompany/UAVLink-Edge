@@ -13,7 +13,7 @@ type Manager struct {
 }
 
 func NewManager() *Manager {
-	return &Manager{statusPath: runtimeNetworkStatusFile}
+	return &Manager{statusPath: RuntimeStatusFile}
 }
 
 func (m *Manager) ReadStatus() (*Status, error) {

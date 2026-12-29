@@ -37,7 +37,7 @@ Chức năng chính (theo tài liệu và mã nguồn trong repo):
 
 Bản port IMX93 khác bản CM5 ở những điểm sau (xem `docs/FRDM_IMX93_PORT.md`):
 - Pixhawk nối qua **Ethernet UDP trên `eth1`** (IP `10.41.10.10`, Pixhawk `10.41.10.2`); `eth0` dành cho LAN/SSH.
-- Mạng ra ngoài là **Wi-Fi** (`mlan0`); tắt 4G và LCD/OLED. Camera OV5647 stream được 640x480 qua mã hóa phần mềm (mục [Camera trên IMX93](docker/frdm-imx93/README.md)). Cấu hình mẫu: `config.frdm-imx93.yaml`.
+- Mạng ra ngoài là **Wi-Fi** (`mlan0`); tắt 4G và LCD/OLED. Camera OV5647 stream được 640x480 qua mã hóa phần mềm (mục [Camera trên IMX93](docker/frdm-imx93/README.md)). Cấu hình: `config.yaml` ở gốc repo (file duy nhất).
 - Helper mạng dùng `ip` nếu có, ngược lại dùng `ifconfig`; chỉ dùng `sudo` khi không phải root (`forwarder/netcmd.go`).
 - Board không có trình duyệt, nên có bảng điều khiển HDMI GTK3 chạy trên Weston, đọc `http://127.0.0.1:8080/api/status`.
 
@@ -70,7 +70,7 @@ PX4/Pixhawk ──UDP (eth1)──▶ dronebridge ──auth TCP :5770──▶ 
 | `docker/` | Triển khai bằng Docker: CM5 ở gốc, IMX93 ở `docker/frdm-imx93/` |
 | `docs/` | Tài liệu kiến trúc; bản port IMX93: `docs/FRDM_IMX93_PORT.md` |
 | `vendor/`, `third_party/` | Thư viện Go đã vendor, driver bên thứ ba |
-| `config.yaml`, `config.frdm-imx93.yaml` | Cấu hình mặc định (CM5) và cấu hình mẫu cho IMX93 |
+| `config.yaml` | Cấu hình duy nhất, cho IMX93 (bản CM5 ở nhánh `V1.5.0-cm5`) |
 
 Tài liệu kiến trúc gốc (viết cho bản CM5, còn đúng ở phần lõi): `docs/SYSTEM_ARCHITECTURE.md`, `docs/STARTUP_FLOW.md`, `docs/NETWORK_MANAGEMENT.md`, `DRONEBRIDGE_CODEBASE_KNOWLEDGE.md`. Bản CM5: `README_Dronebridge.md`.
 
@@ -206,7 +206,7 @@ passwd imx93frdm
 ### 3.1 Ethernet
 
 - `eth0` (bộ `fec`, 42890000): LAN/SSH, nhận IP DHCP.
-- `eth1` (bộ `imx-dwmac`, 428a0000, cổng TSN): nối với PX4/Pixhawk, IP tĩnh do dronebridge tự đặt (`10.41.10.10/24`, theo `config.frdm-imx93.yaml`).
+- `eth1` (bộ `imx-dwmac`, 428a0000, cổng TSN): nối với PX4/Pixhawk, IP tĩnh do dronebridge tự đặt (`10.41.10.10/24`, theo `config.yaml`; tên là `end1` trên image Debian).
 
 Kiểm tra: `ip -br link`, `ip -br addr`, `ping -c 3 8.8.8.8`.
 
@@ -390,7 +390,7 @@ sh install/frdm-imx93/install.sh
 Script thực hiện:
 1. Build `dronebridge` bằng `go build -buildvcs=false -mod=vendor` (vài phút ở lần đầu).
 2. Cài vào `/opt/dronebridge`: binary, `wait-route.sh`, `hdmi_dashboard.py`.
-3. Chép `config.frdm-imx93.yaml` thành `/opt/dronebridge/config.yaml`. **Không ghi đè** nếu file đã có (giữ secret và đăng ký). Cấu hình mẫu bật Ethernet qua `eth1`, tắt 4G, LCD/OLED và camera. Để bật camera, xem [docker/frdm-imx93/README.md](docker/frdm-imx93/README.md).
+3. Tạo symlink `/opt/dronebridge/config.yaml` → `config.yaml` của repo. Nếu ở đó đang có file thật thì đổi tên thành `config.yaml.old-<thời gian>`. Cấu hình bật Ethernet cho Pixhawk và cam0, tắt 4G và LCD/OLED. Về camera, xem [docker/frdm-imx93/README.md](docker/frdm-imx93/README.md).
 4. Cài và bật hai service: `dronebridge.service` (chờ Wi-Fi có route, tối đa 25 giây) và `hdmi-dashboard.service` (chờ `weston`).
 
 Nếu Go ở chỗ khác: `GO=/đường/dẫn/go sh install/frdm-imx93/install.sh`.
@@ -422,7 +422,7 @@ XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=wayland-0 python3 /opt/dronebridge/hdmi_das
 
 Giao diện web (từ máy cùng mạng): `http://<IP-board>:8080/dashboard.html`.
 
-`/opt/dronebridge/config.yaml` là file cấu hình chạy thật; chỉnh các mục sau khi cần: `ethernet` (`interface`, `local_ip`, `pixhawk_ip`), `web.port`, `auth` (server xác thực), `vpn`. Dùng `shared_secret` mặc định của upstream, đừng ghi secret riêng của thiết bị vào `config.frdm-imx93.yaml` trong repo.
+`config.yaml` ở gốc repo là file cấu hình chạy thật (`/opt/dronebridge/config.yaml` là symlink tới nó); chỉnh các mục sau khi cần: `ethernet` (`interface`, `local_ip`, `pixhawk_ip`), `web.port`, `auth` (server xác thực), `vpn`. Dùng `shared_secret` mặc định của upstream, đừng ghi secret riêng của thiết bị vào file này rồi commit.
 
 ---
 
@@ -435,7 +435,7 @@ Giao diện web (từ máy cùng mạng): `http://<IP-board>:8080/dashboard.html
 | Log ứng dụng | `journalctl -u dronebridge -f` |
 | Log dashboard | `journalctl -u hdmi-dashboard -f` |
 | Thời gian boot | `systemd-analyze` ; `systemd-analyze critical-chain dronebridge.service` |
-| Cập nhật code | `git pull` rồi `sh install/frdm-imx93/install.sh` lại (giữ nguyên `config.yaml`) |
+| Cập nhật code | `git pull` rồi `sh install/frdm-imx93/install.sh` lại (`config.yaml` đã sửa: `git stash` trước, `git stash pop` sau) |
 
 Khi sửa `web/static/mavlink.html` hoặc `app-shell.js`, cập nhật `compute()`, `compute_pills()`, `draw()` trong `hdmi_dashboard.py` cho khớp.
 

@@ -1,16 +1,16 @@
 #!/bin/sh
-# Một lệnh: cài Docker (nếu thiếu), build image, bật camera, chạy DroneBridge.
+# Một lệnh: cài Docker (nếu thiếu), build image, chạy DroneBridge.
 #   sudo sh docker/frdm-imx93/setup.sh
 set -e
 [ "$(id -u)" -eq 0 ] || { echo "Chạy với sudo"; exit 1; }
 DIR="$(cd "$(dirname "$0")" && pwd)"
 DATA=/opt/dronebridge
 
-# Dừng dronebridge sẽ gỡ VPN/eth1 do nó cấu hình: không làm nếu SSH đang đi qua đó.
+# Dừng dronebridge sẽ gỡ VPN/cổng Pixhawk do nó cấu hình: không làm nếu SSH đang đi qua đó.
 for ip in $(ss -tnH state established '( sport = :22 )' | awk '{print $3}' | sed 's/:[0-9]*$//; s/^\[//; s/\]$//; s/^::ffff://; s/%.*//'); do
     dev=$(ip -o addr show | awk -v ip="$ip" '{split($4, a, "/"); if (a[1] == ip) print $2}')
     case "$dev" in
-        eth1|tun*|wg*)
+        eth1|end1|tun*|wg*)
             echo "SSH đang đi qua $dev, dừng dronebridge có thể làm rớt kết nối."
             echo "Hãy SSH qua Wi-Fi rồi chạy lại."
             exit 1 ;;
@@ -32,8 +32,7 @@ systemctl enable --now docker
 docker compose -f "$DIR/docker-compose.yml" build
 
 mkdir -p "$DATA"
-[ -f "$DATA/config.yaml" ] || install -m 600 "$DIR/../../config.frdm-imx93.yaml" "$DATA/config.yaml"
-python3 -I "$DIR/enable_camera.py" "$DATA/config.yaml"
+sh "$DIR/../../install/frdm-imx93/link-config.sh" "$DATA"
 
 systemctl disable --now dronebridge.service 2>/dev/null || true
 docker compose -f "$DIR/docker-compose.yml" up -d --force-recreate

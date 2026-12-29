@@ -228,7 +228,7 @@ iptables -t mangle -L OUTPUT -n -v | grep MARK
 | `Module_4G/enable_4g_auto.py` | Init modem QMI |
 | `Module_4G/vn_carriers.py` | APN/PAP theo nhà mạng VN |
 | `Module_4G/connection_manager.py` | PBR monitor + failover |
-| `etc/systemd/setup_pbr.sh` | ip rule + iptables mark |
+| `install/network/setup_pbr.sh` | ip rule + iptables mark |
 | `auth/client.go` | Auth TCP client + log AUTH_ACK |
 | `docs/NETWORK_MANAGEMENT.md` | Hướng dẫn vận hành |
 | `docs/NETWORK_ARCHITECTURE_SPEC.md` | Phác thảo Tailscale admin (phase 2) |

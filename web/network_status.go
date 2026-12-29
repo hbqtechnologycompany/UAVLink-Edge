@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"DroneBridge/metrics"
+	"DroneBridge/network"
 )
 
-const runtimeNetworkStatusFile = "/run/dronebridge/network_status.json"
 const dataNetworkStatusFile = "/opt/dronebridge/data/network_status.json"
 
 // Ngưỡng MAVLink PX4 trên eth0 (CM5 HB 1Hz → PX4 ~40 msg/s khi stream đủ).
@@ -163,7 +163,7 @@ func enrichEthernetMavlinkStatus(eth map[string]interface{}) map[string]interfac
 
 func readNetworkStatusRaw() (map[string]interface{}, string) {
 	paths := []string{
-		runtimeNetworkStatusFile,
+		network.RuntimeStatusFile,
 		dataNetworkStatusFile,
 		projectPath("data", "connection_status.json"),
 	}

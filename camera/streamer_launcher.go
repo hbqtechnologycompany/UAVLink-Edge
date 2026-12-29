@@ -21,6 +21,9 @@ import (
 const (
 	streamerStaggerFirst    = 800 * time.Millisecond
 	streamerStaggerFollower = 2500 * time.Millisecond
+
+	// Matches every publisher selectable by camera.streamer.
+	streamerProcPattern = `camera_streamer(_[a-z0-9]+)?\.py`
 )
 
 type streamerProc struct {
@@ -209,7 +212,7 @@ func ListStreamerPIDs() []int {
 	if len(pids) > 0 {
 		return pids
 	}
-	out, err := exec.Command("pgrep", "-f", "camera_streamer.py").Output()
+	out, err := exec.Command("pgrep", "-f", streamerProcPattern).Output()
 	if err != nil {
 		return nil
 	}
@@ -232,7 +235,7 @@ func StopStreamers() {
 	watchdogMu.Unlock()
 	StopStreamWatchdog()
 	stopTrackedStreamers()
-	_ = exec.Command("pkill", "-f", "camera_streamer.py").Run()
+	_ = exec.Command("pkill", "-f", streamerProcPattern).Run()
 	_ = exec.Command("pkill", "-f", "rpicam-vid").Run()
 	_ = exec.Command("pkill", "-f", "ffmpeg.*8554/").Run()
 	time.Sleep(500 * time.Millisecond)
@@ -314,8 +317,8 @@ func streamerStaggerAfter(current, next config.CameraStreamConfig, multiCam bool
 	return streamerStaggerFirst
 }
 
-func newCameraStreamerCmd(findDir, cfgFile string, env []string) *exec.Cmd {
-	cmd := exec.Command("python3", "camera_streamer.py", cfgFile)
+func newCameraStreamerCmd(findDir, script, cfgFile string, env []string) *exec.Cmd {
+	cmd := exec.Command("python3", script, cfgFile)
 	cmd.Dir = findDir
 	cmd.Env = env
 	return cmd
@@ -323,13 +326,13 @@ func newCameraStreamerCmd(findDir, cfgFile string, env []string) *exec.Cmd {
 
 func startOnePythonStreamer(cfg *config.Config, stream config.CameraStreamConfig, multiCam bool) (int, error) {
 	findDir := FindLandingDir()
-	script := filepath.Join(findDir, "camera_streamer.py")
-	if _, err := os.Stat(script); err != nil {
-		return 0, fmt.Errorf("camera_streamer.py not found in %s: %w", findDir, err)
+	script := filepath.Base(cfg.Camera.Streamer)
+	if _, err := os.Stat(filepath.Join(findDir, script)); err != nil {
+		return 0, fmt.Errorf("camera streamer %s not found in %s: %w", script, findDir, err)
 	}
 
 	cfgFile := streamConfigFilename(stream.CameraID)
-	cmd := newCameraStreamerCmd(findDir, cfgFile, StreamerEnv(stream, multiCam))
+	cmd := newCameraStreamerCmd(findDir, script, cfgFile, StreamerEnv(stream, multiCam))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	prefix := fmt.Sprintf("[CAMERA][cam%d]", stream.CameraID)
 	cmd.Stdout = &processLogWriter{prefix: prefix}

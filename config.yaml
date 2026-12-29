@@ -1,3 +1,9 @@
+# File cấu hình DUY NHẤT của DroneBridge trên FRDM-IMX93.
+# Docker, bản native và web đều đọc/ghi file này; /opt/dronebridge/config.yaml chỉ là symlink tới đây.
+# Sửa xong: sudo docker restart dronebridge   (lưu cấu hình từ web sẽ làm mất các chú thích)
+# - PX4/Pixhawk qua Ethernet UDP trên end1 (dwmac, 428a0000); end0 (fec) giữ cho LAN/SSH.
+#   Image Yocto cũ đặt tên hai cổng này là eth1/eth0: xem bằng `ip -br link`.
+# - Tắt: 4G (cellular), LCD/OLED, cam1.
 log:
     level: info
     verbose: false
@@ -18,7 +24,7 @@ auth:
     startup_retry_interval: 15
     session_heartbeat_frequency: 1
 cellular:
-    enabled: true
+    enabled: false
     driver: sim7600_qmi
     iface: wwan0
     apn: ""
@@ -35,16 +41,16 @@ network:
     target_host: 10.8.0.1
     target_port: 14550
     protocol: udp
-    connection_type: prefer_ethernet
-    serial_port: /dev/ttyAMA2
+    connection_type: ethernet
+    serial_port: ""
     serial_baud: 1500000
-    telem2_port: /dev/ttyAMA2
+    telem2_port: ""
     telem2_baud: 1500000
-    telem3_port: /dev/ttyAMA3
+    telem3_port: ""
     telem3_baud: 1500000
     link_loss_timeout_ms: 2000
     eth_recover_heartbeats: 2
-    mode: prefer_4g
+    mode: wifi_only
     # true = khi 4G không tới được server auth thì cloud đi WiFi.
     # WiFi admin (SSH/dashboard) luôn song song — prefer_4g không được tắt WiFi.
     cloud_wifi_fallback: true
@@ -52,7 +58,7 @@ network:
     forward_gps_raw_int: true
     fallback_delay: 300
 ethernet:
-    interface: end0
+    interface: end1
     local_ip: 10.41.10.10
     broadcast_ip: 10.41.10.255
     pixhawk_ip: 10.41.10.2
@@ -67,6 +73,7 @@ camera:
     enabled: true
     auto_start: true
     auto_setup: true
+    streamer: camera_streamer_imx93.py
     config_file: ""
     stream_path: ""
     mediamtx_host: ""
@@ -79,7 +86,7 @@ camera:
     auto_memory_profile: true
     low_memory_mode: false
     stream_buffer_count: 3
-    skip_missing_sensors: true
+    skip_missing_sensors: false  # board không có rpicam-hello để dò
     mediamtx_relay_host: ""
     mavlink_status_enabled: null
     mavlink_status_hz: 1
@@ -117,7 +124,7 @@ camera:
           tune: zerolatency
         - name: cam1
           camera_id: 1
-          enabled: true
+          enabled: false
           size:
             - 640
             - 480
@@ -156,7 +163,7 @@ landing:
     mavlink_hz: 10
     mavlink_camera_id: 1
 lcd:
-    enabled: true
+    enabled: false
     auto_setup: true
     overlay: i2c-gpio
     pins: pins_22_23

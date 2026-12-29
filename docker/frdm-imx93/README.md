@@ -5,6 +5,13 @@ sudo sh docker/frdm-imx93/setup.sh     # lần đầu và mỗi khi đổi mã n
 sudo docker logs -f dronebridge
 ```
 
+Đăng ký: nút «Đăng ký lại» trên web (mật khẩu sudo của user đã chạy `setup.sh`), hoặc:
+
+```sh
+sudo docker compose -f docker/frdm-imx93/docker-compose.yml run --rm dronebridge --register
+sudo docker restart dronebridge
+```
+
 Quay lại bản chạy trực tiếp:
 
 ```sh
@@ -12,7 +19,9 @@ sudo docker compose -f docker/frdm-imx93/docker-compose.yml down
 sudo sh install/frdm-imx93/install.sh && sudo systemctl enable --now dronebridge
 ```
 
-Dữ liệu (config, đăng ký) nằm ở `/opt/dronebridge`, dùng chung cho cả hai cách chạy.
+Cấu hình: chỉ sửa `config.yaml` ở gốc repo, rồi `sudo docker restart dronebridge`.
+Container đọc thẳng file đó; `/opt/dronebridge/config.yaml` là symlink tới nó.
+Dữ liệu đăng ký nằm ở `/opt/dronebridge`, dùng chung cho cả hai cách chạy.
 
 ## Những điều đã dò ra trên board (kernel 6.18.20, OV5647)
 

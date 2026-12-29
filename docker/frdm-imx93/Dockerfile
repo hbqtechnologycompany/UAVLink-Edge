@@ -4,7 +4,8 @@
 FROM golang:1.24-trixie AS gobuild
 WORKDIR /build
 COPY . .
-RUN CGO_ENABLED=0 go build -buildvcs=false -mod=vendor -ldflags="-s -w" -o /out/dronebridge .
+RUN CGO_ENABLED=0 go build -buildvcs=false -mod=vendor -ldflags="-s -w" -o /tmp/dronebridge . \
+    && sh install/frdm-imx93/stage-app.sh /tmp/dronebridge /out
 
 FROM debian:trixie-slim
 # v4l-utils: media-ctl, v4l2-ctl; ffmpeg: H.264 (libx264) + RTSP.
@@ -16,12 +17,9 @@ RUN apt-get update \
         iproute2 net-tools iputils-ping iptables procps sudo util-linux ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=gobuild /out/dronebridge /opt/app/dronebridge
-COPY Find_landing /opt/app/Find_landing
-COPY Find_landing/camera_streamer_imx93.py /opt/app/Find_landing/camera_streamer.py
-COPY config.frdm-imx93.yaml /opt/app/config.yaml.example
+COPY --from=gobuild /out /opt/app
 COPY docker/frdm-imx93/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh /opt/app/dronebridge
+RUN chmod +x /entrypoint.sh
 
 WORKDIR /opt/dronebridge
 ENTRYPOINT ["/entrypoint.sh"]

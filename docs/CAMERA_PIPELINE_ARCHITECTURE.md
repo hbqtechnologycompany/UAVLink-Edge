@@ -176,7 +176,7 @@ curl -X POST http://127.0.0.1:8080/api/camera/restart
 ## 8. Deploy runtime
 
 ```bash
-bash scripts/sync-runtime.sh
+bash install/service/sync-runtime.sh
 docker restart dronebridge
 curl -X POST http://127.0.0.1:8080/api/camera/restart
 ```

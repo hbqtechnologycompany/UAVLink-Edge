@@ -4,12 +4,10 @@
 set -e
 APP=/opt/app
 DATA=/opt/dronebridge
+CONFIG=/opt/uavlink/config.yaml   # repo trên host, mount trong docker-compose.yml
 
-mkdir -p "$DATA/Find_landing"
-install -m 755 "$APP/dronebridge" "$DATA/dronebridge"
-cp -r "$APP/Find_landing/camera_streamer.py" "$APP/Find_landing/camera_registry.json" \
-    "$APP/Find_landing/stream" "$DATA/Find_landing/"
-[ -f "$DATA/config.yaml" ] || install -m 600 "$APP/config.yaml.example" "$DATA/config.yaml"
+cp -r --remove-destination "$APP/." "$DATA/"
+[ -f "$CONFIG" ] || { echo "Thiếu $CONFIG (config.yaml ở thư mục gốc repo)"; exit 1; }
 
 cd "$DATA"
-exec ./dronebridge --config config.yaml "$@"
+exec ./dronebridge --config "$CONFIG" "$@"

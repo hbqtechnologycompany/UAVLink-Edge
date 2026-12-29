@@ -1,7 +1,7 @@
 from processing.base import FrameMeta, FrameProcessor
 
 from .detect import detect_frame
-from .stability import StableTracker
+from processing.smooth_tracker import SmoothTracker as StableTracker
 
 
 class ContourHProcessor(FrameProcessor):

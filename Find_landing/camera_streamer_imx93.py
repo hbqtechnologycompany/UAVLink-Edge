@@ -4,8 +4,8 @@
 Board không có ISP, libcamera/Picamera2 hay bộ mã hóa H.264 phần cứng, nên
 demosaic và cân bằng trắng làm bằng CPU, mã hóa bằng libx264.
 
-Được dronebridge gọi như bản Pi:  python3 camera_streamer.py camera_config_0.json
-(install/frdm-imx93/install.sh chép file này thành /opt/dronebridge/Find_landing/camera_streamer.py)
+Được dronebridge gọi khi config.yaml có camera.streamer: camera_streamer_imx93.py
+    python3 camera_streamer_imx93.py camera_config_0.json
 
 Thử camera, không cần ffmpeg hay root:
     python3 camera_streamer_imx93.py --snapshot /tmp/cam.png

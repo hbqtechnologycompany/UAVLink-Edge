@@ -168,9 +168,9 @@ flowchart TB
 | Thành phần | Giá trị | File thiết lập |
 |-----------|---------|----------------|
 | Routing table | `100` / tên `dronebridge` | `/etc/iproute2/rt_tables` |
-| Packet mark | `0x1` | `etc/systemd/setup_pbr.sh` |
-| iptables | `uid-owner <user> → MARK 0x1` | `etc/systemd/setup_pbr.sh` |
-| ip rule | `fwmark 0x1 lookup 100` | `etc/systemd/setup_pbr.sh` |
+| Packet mark | `0x1` | `install/network/setup_pbr.sh` |
+| iptables | `uid-owner <user> → MARK 0x1` | `install/network/setup_pbr.sh` |
+| ip rule | `fwmark 0x1 lookup 100` | `install/network/setup_pbr.sh` |
 
 **Nguyên tắc:** Chọn interface mạng **không nằm trong code Go**. Go chỉ **phát hiện hậu quả** (IP đổi / socket stale) và **tự phục hồi session**.
 
@@ -380,7 +380,7 @@ systemctl restart dronebridge-4g-init.service   # non-blocking
 | `Module_4G/enable_4g_auto.py` | Init modem QMI, cấp IP `wwan0` | 1 |
 | `Module_4G/vn_carriers.py` | APN/PAP theo nhà mạng VN | 1 |
 | `Module_4G/connection_manager.py` | PBR monitor, probe, failover, reinit | 2 |
-| `etc/systemd/setup_pbr.sh` | ip rule + iptables mark | 2 |
+| `install/network/setup_pbr.sh` | ip rule + iptables mark | 2 |
 | `etc/systemd/dronebridge-netmon.service` | Daemon netmon | 2 |
 | `etc/systemd/dronebridge-4g-init.service` | Oneshot init 4G | 1 |
 | `network/egress.go` | Go đọc `network_status.json` | 3 |

@@ -378,7 +378,7 @@ func (c *Client) Register() error {
 	}
 
 	if ack.Result != ResultSuccess {
-		return fmt.Errorf("registration failed (error=%d)", ack.ErrorCode)
+		return fmt.Errorf("server từ chối: %s (mã 0x%02X)", registerErrorText(ack.ErrorCode), ack.ErrorCode)
 	}
 
 	log.Printf("[REGISTER] ✅ Registration successful!")
@@ -1406,4 +1406,20 @@ func (c *Client) RequestVPNProvisioning() error {
 	c.vpnReadyOnce.Do(func() { close(c.vpnReadyCh) })
 
 	return nil
+}
+
+func registerErrorText(code byte) string {
+	switch code {
+	case ErrInvalidHMAC:
+		return "shared_secret không khớp"
+	case ErrTimestampOutOfRange:
+		return "đồng hồ thiết bị lệch giờ"
+	case ErrUnknownDroneID:
+		return "UUID chưa được khai báo trên server"
+	case ErrRateLimited:
+		return "đăng ký quá nhiều lần, thử lại sau"
+	case ErrInternalError:
+		return "lỗi nội bộ server"
+	}
+	return "lỗi không xác định"
 }

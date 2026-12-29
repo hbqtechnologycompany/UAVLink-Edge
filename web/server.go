@@ -24,7 +24,6 @@ import (
 
 	"DroneBridge/auth"
 	"DroneBridge/camera"
-	"DroneBridge/config"
 	"DroneBridge/metrics"
 )
 
@@ -2321,7 +2320,7 @@ func StartServer(port int, authClient *auth.Client, droneUUID string) {
 			return
 		}
 
-		cfg, err := config.Load("config.yaml")
+		cfg, err := loadAppConfig()
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]interface{}{
@@ -2367,7 +2366,7 @@ func StartServer(port int, authClient *auth.Client, droneUUID string) {
 		}
 
 		// Load current config
-		cfg, err := config.Load("config.yaml")
+		cfg, err := loadAppConfig()
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]interface{}{
@@ -2392,7 +2391,7 @@ func StartServer(port int, authClient *auth.Client, droneUUID string) {
 		}
 
 		// Save config
-		if err := cfg.Save("config.yaml"); err != nil {
+		if err := saveAppConfig(cfg); err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,

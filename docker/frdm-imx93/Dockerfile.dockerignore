@@ -1,0 +1,8 @@
+# Sửa cấu hình/tài liệu không làm build lại; config.yaml được mount lúc chạy.
+.git
+config.yaml
+**/*.md
+docs
+test
+/dronebridge
+**/__pycache__

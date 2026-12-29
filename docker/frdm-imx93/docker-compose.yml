@@ -14,3 +14,5 @@ services:
     privileged: true         # /dev/media*, /dev/video*, TUN, cấu hình eth1
     volumes:
       - /opt/dronebridge:/opt/dronebridge
+      # Mount cả thư mục: trình sửa file thay config.yaml bằng file mới vẫn thấy ngay.
+      - ../..:/opt/uavlink

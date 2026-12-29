@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 )
 
-// FindLandingDir returns the directory containing camera_streamer.py.
+// FindLandingDir returns the directory holding the camera publishers and sensor registry.
 func FindLandingDir() string {
 	candidates := []string{}
 	if exe, err := os.Executable(); err == nil {
@@ -17,7 +17,7 @@ func FindLandingDir() string {
 	candidates = append(candidates, "/opt/dronebridge/Find_landing")
 
 	for _, dir := range candidates {
-		if st, err := os.Stat(filepath.Join(dir, "camera_streamer.py")); err == nil && !st.IsDir() {
+		if st, err := os.Stat(filepath.Join(dir, "camera_registry.json")); err == nil && !st.IsDir() {
 			return dir
 		}
 	}

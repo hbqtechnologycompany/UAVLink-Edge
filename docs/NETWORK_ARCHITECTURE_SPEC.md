@@ -390,7 +390,7 @@ Mỗi CM5 có **tên hiển thị** độc lập UUID server auth:
 |------|---------|
 | `Module_4G/connection_manager.py` | Netmon + PBR + wlan_reply (mở rộng TS) |
 | `Module_4G/enable_4g_auto.py` | 4G init; thêm post-hook admin |
-| `etc/systemd/setup_pbr.sh` | Mark + tables |
+| `install/network/setup_pbr.sh` | Mark + tables |
 | `etc/systemd/dronebridge-netmon.service` | Daemon routing |
 | `etc/systemd/dronebridge-4g-init.service` | Modem oneshot |
 | `web/server.go` | Listen `0.0.0.0:8080` — giữ nguyên |

@@ -158,7 +158,7 @@ Chi tiết startup: [STARTUP_FLOW.md](./STARTUP_FLOW.md)
 
 ### 4.1 Thiết lập ban đầu
 
-**File:** `etc/systemd/setup_pbr.sh`  
+**File:** `install/network/setup_pbr.sh`  
 **Chạy bởi:** `dronebridge-netmon.service` → `ExecStartPre`
 
 | Thành phần | Giá trị | Ý nghĩa |

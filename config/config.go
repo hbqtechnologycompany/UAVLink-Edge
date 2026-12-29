@@ -116,6 +116,7 @@ type CameraConfig struct {
 	Enabled               bool                 `yaml:"enabled"`
 	AutoStart             bool                 `yaml:"auto_start"`
 	AutoSetup             bool                 `yaml:"auto_setup"`
+	Streamer              string               `yaml:"streamer"`    // publisher in Find_landing/; empty → camera_streamer.py (Pi)
 	ConfigFile            string               `yaml:"config_file"` // legacy fallback if streams empty
 	StreamPath            string               `yaml:"stream_path"`
 	MediamtxHost          string               `yaml:"mediamtx_host"` // empty → auth.host
@@ -335,6 +336,9 @@ func Load(filename string) (*Config, error) {
 func normalizeCameraConfig(cfg *Config) {
 	if cfg.Landing.MavlinkHz <= 0 {
 		cfg.Landing.MavlinkHz = 10
+	}
+	if cfg.Camera.Streamer == "" {
+		cfg.Camera.Streamer = "camera_streamer.py"
 	}
 	if cfg.Camera.MavlinkStatusHz <= 0 {
 		cfg.Camera.MavlinkStatusHz = 1

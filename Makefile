@@ -36,7 +36,7 @@ run: build
 		echo "[1/3] 4G Hardware Init..."; \
 		sudo python3 ./Module_4G/enable_4g_auto.py || echo "⚠️  4G init skipped"; \
 		echo "[2/3] PBR Routing Setup..."; \
-		sudo bash ./etc/systemd/setup_pbr.sh; \
+		sudo bash ./install/network/setup_pbr.sh; \
 		echo "[3/3] Network Monitor (background)..."; \
 		sudo python3 ./Module_4G/connection_manager.py > /tmp/netmon.log 2>&1 & NM_PID=$$!; \
 		trap "kill $$NM_PID 2>/dev/null || true" EXIT INT TERM; \
@@ -67,11 +67,11 @@ run-sync: build
 
 ## Đồng bộ repo → /opt/dronebridge + build Go + restart Docker (trên Pi)
 sync-opt:
-	sudo bash scripts/sync-runtime.sh --restart
+	sudo bash install/service/sync-runtime.sh --restart
 
 ## Chỉ sync Python/scripts, không build Go
 sync-opt-py:
-	sudo bash scripts/sync-runtime.sh --no-build --restart
+	sudo bash install/service/sync-runtime.sh --no-build --restart
 
 ## Deploy binary + config lên Pi và restart services
 deploy: build-pi
@@ -93,7 +93,7 @@ deploy: build-pi
 deploy-services:
 	@echo "▶ Installing systemd services on $(PI_HOST)..."
 	rsync -avz etc/systemd/*.service $(PI_HOST):/tmp/
-	rsync -avz etc/systemd/setup_pbr.sh $(PI_HOST):$(DEPLOY_DIR)/setup_pbr.sh
+	rsync -avz install/network/setup_pbr.sh $(PI_HOST):$(DEPLOY_DIR)/setup_pbr.sh
 	ssh $(PI_HOST) "bash -s" <<-'ENDSSH'
 		sudo cp /tmp/dronebridge-4g-init.service /etc/systemd/system/
 		sudo cp /tmp/dronebridge-netmon.service   /etc/systemd/system/

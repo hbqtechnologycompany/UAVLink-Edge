@@ -6,10 +6,11 @@ import (
 	"time"
 )
 
-const runtimeNetworkStatusFile = "/run/dronebridge/network_status.json"
+// RuntimeStatusFile is written by netmon and read by network and web.
+const RuntimeStatusFile = "/run/dronebridge/network_status.json"
 
 func readNetworkStatus() (map[string]interface{}, error) {
-	data, err := os.ReadFile(runtimeNetworkStatusFile)
+	data, err := os.ReadFile(RuntimeStatusFile)
 	if err != nil {
 		return nil, err
 	}
