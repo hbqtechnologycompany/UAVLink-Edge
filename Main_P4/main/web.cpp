@@ -2,15 +2,20 @@
 
 #include <math.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "ble_app.h"
+#include "cJSON.h"
 #include "camera.h"
 #include "cloud.h"
+#include "edge_control_service.h"
 #include "cmdout.h"
 #include "console.h"
 #include "env_sensors.h"
@@ -21,8 +26,8 @@
 #include "esp_netif.h"
 #include "esp_system.h"
 #include "esp_timer.h"
-#include "esp_wifi.h"
 #include "estimator.h"
+#include "gnss.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -35,12 +40,12 @@
 #include "settings.h"
 #include "telemetry.h"
 #include "vibration.h"
+#include "web_auth.h"
 
 /*
  * Web server mot task. Moi trang la file tinh da nen gzip trong flash, gui thang tu flash.
- * So lieu truc tiep: mot luong /api/live moi may (Server-Sent Events), board tu day: IMU 10 lan/giay
- * (bang nhip MAVLink len server), trang thai 1 lan/giay, chat luong mang 10 giay/lan.
- * Toi da kMaxDevices may xem cung luc; may im lang qua kIdleUs thi mat cho va bi dong socket.
+ * /api/live: IMU 10 Hz neu trang yeu cau, trang thai 1 Hz, chat luong mang moi 10 giay.
+ * Moi socket SSE giu mot cho den khi httpd dong socket.
  */
 
 /* Trang da nen (CMakeLists.txt tao luc build). */
@@ -55,17 +60,19 @@ ASSET(tokens_html, "tokens_html_gz")
 ASSET(settings_html, "settings_html_gz")
 ASSET(log_html, "log_html_gz")
 ASSET(orient_html, "orient_html_gz")
+ASSET(login_html, "login_html_gz")
 ASSET(logo_png, "logo_png")
 
 namespace
 {
 static const char *TAG = "web";
-constexpr int kMaxDevices = 3;
-constexpr int kMaxSockets = 7; /* trinh duyet mo vai ket noi moi may; day thi dong cai cu nhat */
-constexpr int64_t kIdleUs = 30 * 1000000LL;
+constexpr int kMaxViewers = 4;
+constexpr int kMaxSockets = kMaxViewers + 4; // Leave room for pages, API and commands.
+constexpr int64_t kSendStallUs = 2000000;
 constexpr size_t kOutSize = 4096;
 constexpr size_t kApiSize = 24 * 1024;
-constexpr int kPushMs = 100;
+constexpr int64_t kFastPushUs = 100000;
+constexpr int64_t kStatePushUs = 1000000;
 
 struct Page {
 	const char *uri, *start, *end, *type;
@@ -83,6 +90,7 @@ const Page kPages[] = {
 	PAGE("/settings.html", settings_html, kHtml, true),
 	PAGE("/log.html", log_html, kHtml, true),
 	PAGE("/orient.html", orient_html, kHtml, true),
+	PAGE("/login.html", login_html, kHtml, true),
 	PAGE("/logo.png", logo_png, "image/png", false),
 };
 
@@ -126,28 +134,6 @@ int log_hook(const char *fmt, va_list ap)
 	return s_log_next(fmt, ap);
 }
 
-/* ---------- gioi han so may xem (chi chay trong task httpd nen khong can khoa) ---------- */
-struct Device {
-	uint32_t ip;
-	int64_t seen;
-};
-Device s_dev[kMaxDevices];
-
-uint32_t peer_ip(int fd)
-{
-	sockaddr_storage a = {};
-	socklen_t len = sizeof(a);
-	if (getpeername(fd, (sockaddr *)&a, &len) != 0) { return 0; }
-	if (a.ss_family == AF_INET) { return ((sockaddr_in *)&a)->sin_addr.s_addr; }
-#if CONFIG_LWIP_IPV6
-	uint32_t v4;
-	memcpy(&v4, (const uint8_t *)&((sockaddr_in6 *)&a)->sin6_addr + 12, 4); /* ::ffff:a.b.c.d */
-	return v4;
-#else
-	return 0;
-#endif
-}
-
 /* Gui tra loi bang hai lan ghi (tieu de, noi dung). httpd_resp_send ghi tung dong tieu de thanh tung goi
  * nho, moi goi cho ben kia xac nhan: cham gap 5 lan. */
 bool send_all(httpd_req_t *req, const char *p, size_t len)
@@ -169,56 +155,21 @@ esp_err_t reply(httpd_req_t *req, const char *status, const char *type, const ch
 	return send_all(req, head, n) && send_all(req, body, len) ? ESP_OK : ESP_FAIL;
 }
 
-bool admit(httpd_req_t *req)
-{
-	const uint32_t ip = peer_ip(httpd_req_to_sockfd(req));
-	const int64_t now = esp_timer_get_time();
-	Device *slot = nullptr;
-	for (Device &d : s_dev) {
-		if (d.ip == ip) { slot = &d; break; }
-		if (!slot && (!d.ip || now - d.seen > kIdleUs)) { slot = &d; }
-	}
-	if (!slot || !ip) { return false; }
-	slot->ip = ip;
-	slot->seen = now;
-	return true;
-}
-
 esp_err_t busy(httpd_req_t *req)
 {
-	static const char kText[] =
-	    "<!DOCTYPE html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-	    "<meta http-equiv=refresh content=10><p style='font:16px sans-serif;padding:24px'>"
-	    "Đã có 3 thiết bị đang xem board này. Đóng bớt một thiết bị, trang sẽ tự vào sau tối đa 30 giây.";
-	reply(req, "503 Service Unavailable", kHtml, "Connection: close\r\n", kText, sizeof(kText) - 1);
+	static constexpr char kText[] = "Đã đủ 4 phiên theo dõi trực tiếp.";
+	reply(req, "503 Service Unavailable", "text/plain; charset=utf-8",
+	      "Cache-Control: no-store\r\nConnection: close\r\nRetry-After: 1\r\n", kText, sizeof(kText) - 1);
 	return ESP_FAIL; /* httpd dong socket ngay */
 }
 
 template <esp_err_t (*Handler)(httpd_req_t *)>
-esp_err_t guarded(httpd_req_t *req)
+esp_err_t authenticated(httpd_req_t *req)
 {
-	return admit(req) ? Handler(req) : busy(req);
-}
-
-/* Bo may im lang va dong moi socket cua no. */
-void sweep(void *)
-{
-	const int64_t now = esp_timer_get_time();
-	int used = 0;
-	for (Device &d : s_dev) {
-		if (d.ip && now - d.seen > kIdleUs) { d = {}; }
-		used += d.ip != 0;
-	}
-	s_viewers = used;
-	int fds[kMaxSockets];
-	size_t n = kMaxSockets;
-	if (httpd_get_client_list(s_server, &n, fds) != ESP_OK) { return; }
-	for (size_t i = 0; i < n; i++) {
-		const uint32_t ip = peer_ip(fds[i]);
-		bool keep = false;
-		for (const Device &d : s_dev) { keep |= d.ip && d.ip == ip; }
-		if (!keep) { httpd_sess_trigger_close(s_server, fds[i]); }
-	}
+	if (web_auth_session(req)) { return Handler(req); }
+	static constexpr char message[] = "Cần đăng nhập.";
+	return reply(req, "401 Unauthorized", "text/plain; charset=utf-8",
+	             "Cache-Control: no-store\r\n", message, sizeof(message) - 1);
 }
 
 /* ---------- JSON ---------- */
@@ -241,7 +192,9 @@ double f(float v) { return std::isfinite(v) ? (double)v : 0.0; }
 
 size_t state_json(char *json, size_t kJson)
 {
+	const auto edge = edge_control_status();
 	const NetNow net = netmon_now();
+	const GnssInfo gps = gnss_info();
 	const CloudKey key = cloud_key();
 	char k2[220], k3[80], k4[200];
 	MavStat unused[1];
@@ -260,37 +213,63 @@ size_t state_json(char *json, size_t kJson)
 	esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
 	esp_netif_ip_info_t ip = {};
 	if (sta) { esp_netif_get_ip_info(sta, &ip); }
-	wifi_ap_record_t ap = {};
-	const int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+	// The network worker samples RSSI. Never block HTTP or SSE on an ESP-Hosted RPC.
+	const int rssi = ip.ip.addr ? net.sec.rssi : 0;
+	const auto imu0 = imu_info(0), imu1 = imu_info(1);
 
 	char e1[200], e2[400], e3[200], e4[100];
 	const double d = 180.0 / M_PI;
 	const int n = snprintf(
 	    json, kJson,
-	    "{\"uptime\":%lld,\"ram\":%u,"
+	    "{\"uptime\":%lld,\"ram\":%u,\"firmware\":\"%s\","
 	    "\"imu\":{\"live\":%s,\"rpy\":[%.2f,%.2f,%.2f],\"gyro\":[%.3f,%.3f,%.3f],\"accel\":[%.3f,%.3f,%.3f],"
 	    "\"mag\":[%.4f,%.4f,%.4f],\"alt\":%.2f,\"press\":%.1f,\"temp\":%.1f},"
-	    "\"chips\":[\"%s\",\"%s\"],"
+	    "\"chips\":[\"%s\",\"%s\"],\"imu_errors\":[%u,%u],"
 	    "\"sensors\":{\"IMU0\":%d,\"IMU1\":%d,\"IIS3DWB\":%d,\"La bàn\":%d,\"BMP581\":%d,\"ICP20100\":%d},"
 	    "\"cam\":{\"ok\":%d,\"w\":%d,\"h\":%d,\"cap\":%.1f,\"fps\":%.1f,\"kbps\":%.0f,\"sendms\":%.1f,"
-	    "\"skipped\":%u,\"push\":\"%s\",\"pushing\":%d,\"bitrate\":%d},"
+	    "\"skipped\":%u,\"push\":\"%s\",\"pushing\":%d,\"bitrate\":%d,\"target_fps\":%d,"
+	    "\"encoded_fps\":%.1f,\"active_kbps\":%d,\"scaled\":%d,\"mode\":\"%s\",\"min_fps\":%d,\"max_fps\":%d,"
+	    "\"connects\":%u,\"errors\":%u,\"tx_errors\":%u,\"encode_errors\":%u},"
 	    "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"" IPSTR "\",\"rssi\":%d,\"err\":\"%s\"},\"eth\":\"%s\","
-	    "\"server\":{\"state\":\"%s\",\"host\":\"%s\",\"uuid\":\"%s\",\"on\":%d,\"registered\":%d,\"vpn\":\"%s\"},"
+	    "\"server\":{\"state\":\"%s\",\"host\":\"%s\",\"uuid\":\"%s\",\"on\":%d,\"registered\":%d,\"vpn\":\"%s\","
+	    "\"phase\":\"%s\",\"retries\":%u,\"backoff_s\":%u,\"vpn_rtt_ms\":%u,\"refresh_count\":%u},"
+	    "\"gps\":{\"mode\":%u,\"uart\":%u,\"active\":%d,\"good\":%u,\"valid\":%d,\"conflict\":%d,\"phase\":\"%s\","
+	    "\"lat_e7\":%ld,\"lon_e7\":%ld,\"satellites\":[%u,%u]},"
 	    "\"key\":{\"has\":%d,\"status\":\"%s\",\"created\":%llu,\"expires\":%llu,\"user\":\"%s\",\"msg\":\"%s\"},"
-	    "\"mav\":{\"rate\":%.1f,\"bps\":%.0f},\"viewers\":%d,"
+	    "\"mav\":{\"rate\":%.1f,\"bps\":%.0f,\"sensor_hz\":%u,\"slow\":%u},\"viewers\":%d,\"max_viewers\":%d,"
+	    "\"wifi_qos\":{\"active\":%d,\"video_percent\":%u,\"router_ms\":%u,\"vpn_ms\":%u,"
+	    "\"router_missed\":%d,\"vpn_missed\":%d},"
+	    "\"edge\":{\"profile\":\"%s\",\"mode\":\"%s\",\"reason\":\"%s\",\"replay\":%d,"
+	    "\"samples\":%u,\"max_us\":%u,\"max_gap_us\":%u,\"over\":%u,\"missed\":%u},"
 	    "\"net\":{\"up\":%u,\"video\":%u,\"mav\":%u,\"down\":%u,\"sent\":%u,\"fail\":%u,\"recv\":%u,\"rssi\":%d,\"ping\":%u,\"bad\":%u}}",
 	    esp_timer_get_time() / 1000000, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+	    esp_app_get_description()->version,
 	    live ? "true" : "false", f(s.rpy[0]) * d, f(s.rpy[1]) * d, f(s.rpy[2]) * d, f(s.rate[0]) * d,
 	    f(s.rate[1]) * d, f(s.rate[2]) * d, f(s.accel[0]), f(s.accel[1]), f(s.accel[2]), f(s.mag[0]), f(s.mag[1]),
 	    f(s.mag[2]), f(s.pressure_alt), f(s.pressure_pa) / 100.0, f(s.temperature),
-	    imu_info(0).present ? imu_info(0).name : "", imu_info(1).present ? imu_info(1).name : "", imu_info(0).present,
-	    imu_info(1).present, vibration_info().present, baro.mag_ok, baro.bmp581_ok, baro.icp201xx_ok, cam.present,
+	    imu0.present ? imu0.name : "", imu1.present ? imu1.name : "", unsigned(imu0.errors), unsigned(imu1.errors),
+	    imu0.present, imu1.present, vibration_info().present, baro.mag_ok, baro.bmp581_ok, baro.icp201xx_ok, cam.present,
 	    cam.width, cam.height, f(cam.capture_fps), f(cam.stream_fps), f(cam.kbps), f(cam.send_ms),
 	    (unsigned)cam.skipped, js(url, e2, sizeof(e2)), cam.streaming, settings_get_cam_kbps(),
+	    cam.target_fps, f(cam.encoded_fps), cam.active_kbps, cam.scaled,
+	    cam.mode == VideoMode::Auto ? "auto" : cam.mode == VideoMode::Small ? "small" : "native", kVideoMinFps,
+	    std::clamp(CONFIG_UAVLINK_CAM_FPS, kVideoMinFps, kVideoMaxFps),
+	    unsigned(cam.connects), unsigned(cam.errors), unsigned(cam.tx_errors), unsigned(cam.encode_errors),
 	    js(ssid, e1, sizeof(e1)), IP2STR(&ip.ip), rssi, js(net_wifi_last_error(), k4, sizeof(k4)), net_eth_ip(), js(cloud.state, e3, sizeof(e3)), js(cloud.host, e4, sizeof(e4)),
-	    cloud.uuid, cloud.enabled, cloud.registered, cloud.vpn_ip, key.key[0] != '\0', key.status,
+	    cloud.uuid, cloud.enabled, cloud.registered, cloud.vpn_ip, cloud.phase,
+	    (unsigned)cloud.retries, (unsigned)cloud.retry_seconds, (unsigned)cloud.vpn_rtt_ms, unsigned(cloud.refresh_count),
+	    (unsigned)gps.mode, (unsigned)gps.uart_mask, gps.nav.active + 1, (unsigned)gps.nav.good_mask,
+	    gps.nav.valid, gps.nav.conflict, estimate_phase_name(gps.estimate),
+	    gps.nav.valid ? (long)gps.nav.lat : 0L, gps.nav.valid ? (long)gps.nav.lon : 0L,
+	    (unsigned)gps.receiver[0].satellites, (unsigned)gps.receiver[1].satellites,
+	    key.key[0] != '\0', key.status,
 	    (unsigned long long)key.created, (unsigned long long)key.expires, js(key.user, k3, sizeof(k3)),
-	    js(key.message, k2, sizeof(k2)), f(rate), f(bps), s_viewers, net.sec.up_kbps,
+	    js(key.message, k2, sizeof(k2)), f(rate), f(bps), mav_hz(net.qos.rate), (unsigned)net.mav_send_slow,
+	    s_viewers, kMaxViewers, net.qos.active, net.qos.video_percent, unsigned(net.sec.ping_ms), unsigned(net.vpn_ms),
+	    net.router_missed, net.vpn_missed,
+	    vehicle_profile_name(edge.output.profile), edge_mode_name(edge.output.mode), edge_stop_name(edge.output.reason),
+	    edge.bench_active, unsigned(edge.budget.samples), unsigned(edge.budget.maximum_us),
+	    unsigned(edge.budget.max_gap_us), unsigned(edge.budget.over_budget), unsigned(edge.budget.missed), net.sec.up_kbps,
 	    net.video_kbps, net.mav_up, net.mav_down, (unsigned)net.mav_sent, (unsigned)net.mav_fail, (unsigned)net.mav_recv,
 	    net.sec.rssi, net.sec.ping_ms, net.sec.bad);
 	return n < (int)kJson ? n : kJson - 1;
@@ -399,13 +378,29 @@ esp_err_t get_json(httpd_req_t *req)
 
 /* ---------- luong truc tiep ---------- */
 struct Stream {
-	int fd;       /* 0 = trong */
-	bool fast;    /* trang can IMU 10 Hz */
-	int stuck;    /* so lan lien tiep khong ghi duoc */
+	int fd = -1;
+	bool fast = false;
+	bool closing = false;
+	int64_t blocked_since = 0;
+	WebToken token{};
 };
-Stream s_stream[kMaxDevices];
+Stream s_stream[kMaxViewers];
 esp_timer_handle_t s_push_timer;
-volatile bool s_push_queued;
+std::atomic<bool> s_push_queued;
+int64_t s_push_period, s_next_state;
+
+void update_push_timer()
+{
+	int64_t period = s_viewers ? kStatePushUs : 0;
+	for (const Stream &st : s_stream) {
+		if (st.fd >= 0 && st.fast) { period = kFastPushUs; break; }
+	}
+	if (period == s_push_period) { return; }
+	if (s_push_period) { esp_timer_stop(s_push_timer); }
+	s_push_period = period;
+	if (period) { esp_timer_start_periodic(s_push_timer, period); }
+	else { s_next_state = 0; }
+}
 
 size_t imu_event(char *b, size_t cap)
 {
@@ -421,79 +416,98 @@ size_t imu_event(char *b, size_t cap)
 }
 
 /* Khong bao gio cho: may nhan khong kip thi bo lan nay, ket lau thi dong (trinh duyet tu noi lai). */
-void push_to(Stream &st, const char *p, size_t len)
+void close_stream(Stream &st)
 {
-	const int n = httpd_socket_send(s_server, st.fd, p, len, MSG_DONTWAIT);
+	st.closing = true;
+	// The HTTP task owns the fd and will call on_close on EOF.
+	shutdown(st.fd, SHUT_RDWR);
+}
+
+void push_to(Stream &st, const char *p, size_t len, int64_t now)
+{
+	const int n = send(st.fd, p, len, MSG_DONTWAIT);
 	if (n == (int)len) {
-		st.stuck = 0;
-		const uint32_t ip = peer_ip(st.fd);
-		for (Device &d : s_dev) {
-			if (d.ip == ip) { d.seen = esp_timer_get_time(); }
-		}
+		st.blocked_since = 0;
 		httpd_sess_update_lru_counter(s_server, st.fd);
-	} else if (n > 0 || ++st.stuck > 30) {
-		httpd_sess_trigger_close(s_server, st.fd);
-		st = {};
+	} else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS || errno == EINTR)) {
+		if (!st.blocked_since) { st.blocked_since = now; }
+		if (now - st.blocked_since >= kSendStallUs) { close_stream(st); }
+	} else {
+		// A partial write may leave an unfinished SSE event on the wire.
+		close_stream(st);
 	}
 }
 
-/* Chay trong task httpd, 10 lan/giay khi co nguoi xem. */
+size_t append_state(size_t len)
+{
+	len += snprintf(s_json + len, kApiSize - len, "event: s\ndata: ");
+	len += state_json(s_json + len, kApiSize - len - 4);
+	len += snprintf(s_json + len, kApiSize - len, "\n\n");
+	return len;
+}
+
+/* Compose once in the HTTP task and share the result with all by cadence. */
 void push(void *)
 {
-	static int n;
 	static uint32_t sent_points;
-	s_push_queued = false;
-	const bool second = ++n % (1000 / kPushMs) == 0;
+	s_push_queued.store(false);
+	if (!s_viewers) { return; }
+	const int64_t now = esp_timer_get_time();
 	const uint32_t points = netmon_count();
-	size_t len = imu_event(s_json, kApiSize);
+	size_t len = s_push_period == kFastPushUs ? imu_event(s_json, kApiSize) : 0;
 	const size_t fast = len;
-	if (second) {
-		len += snprintf(s_json + len, kApiSize - len, "event: s\ndata: ");
-		len += state_json(s_json + len, kApiSize - len - 4);
-		len += snprintf(s_json + len, kApiSize - len, "\n\n");
+	if (!s_next_state || now + 1000 >= s_next_state) {
+		s_next_state = now + kStatePushUs;
+		len = append_state(len);
 	}
 	if (points != sent_points) {
 		sent_points = points;
 		static NetPoint last[1];
 		if (netmon_read(last, 1) == 1) {
-			len += snprintf(s_json + len, kApiSize - len, "event: n\ndata: {\"uptime_s\":%lld,\"p\":", esp_timer_get_time() / 1000000);
+			len += snprintf(s_json + len, kApiSize - len, "event: n\ndata: {\"uptime_s\":%lld,\"p\":", now / 1000000);
 			len += point_json(s_json + len, kApiSize - len, last[0]);
 			len += snprintf(s_json + len, kApiSize - len, "}\n\n");
 		}
 	}
 	for (Stream &st : s_stream) {
-		if (!st.fd) { continue; }
-		if (st.fast) { push_to(st, s_json, len); }
-		else if (len > fast) { push_to(st, s_json + fast, len - fast); }
+		if (st.fd < 0 || st.closing) { continue; }
+		if (!web_auth_active(st.token)) { close_stream(st); continue; }
+		const size_t offset = st.fast ? 0 : fast;
+		if (len > offset) { push_to(st, s_json + offset, len - offset, now); }
 	}
 }
 
 void push_timer(void *)
 {
-	for (const Stream &st : s_stream) {
-		if (st.fd && !s_push_queued) {
-			s_push_queued = httpd_queue_work(s_server, push, nullptr) == ESP_OK;
-			return;
-		}
+	if (!s_push_queued.exchange(true) && httpd_queue_work(s_server, push, nullptr) != ESP_OK) {
+		s_push_queued.store(false);
 	}
 }
 
 esp_err_t get_live(httpd_req_t *req)
 {
+	WebToken token{};
+	if (!web_auth_session(req, &token)) { return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Can dang nhap"); }
 	const int fd = httpd_req_to_sockfd(req);
 	Stream *slot = nullptr;
 	for (Stream &st : s_stream) {
-		if (st.fd == fd || (!slot && !st.fd)) { slot = &st; }
+		if (st.fd == fd) { return ESP_FAIL; }
+		if (!slot && st.fd < 0) { slot = &st; }
 	}
 	if (!slot) { return busy(req); }
-	static const char kHead[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\nretry: 2000\n\n";
-	if (!send_all(req, kHead, sizeof(kHead) - 1)) { return ESP_FAIL; }
-	/* Trang thai ngay lap tuc, khong doi nhip sau. */
-	size_t len = snprintf(s_json, kApiSize, "event: s\ndata: ");
-	len += state_json(s_json + len, kApiSize - len - 4);
-	len += snprintf(s_json + len, kApiSize - len, "\n\n");
-	if (!send_all(req, s_json, len)) { return ESP_FAIL; }
-	*slot = {fd, strchr(req->uri, '?') != nullptr, 0};
+	static constexpr char kHead[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+	                               "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+	*slot = {fd, strchr(req->uri, '?') != nullptr, false, 0, token};
+	const int enabled = 1, idle = 5, interval = 2, probes = 2;
+	setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &enabled, sizeof(enabled));
+	setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+	setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+	setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &probes, sizeof(probes));
+	if (++s_viewers == 1) { s_next_state = esp_timer_get_time() + kStatePushUs; }
+	memcpy(s_json, kHead, sizeof(kHead) - 1);
+	const size_t len = append_state(sizeof(kHead) - 1);
+	if (send(fd, s_json, len, MSG_DONTWAIT) != (int)len) { return ESP_FAIL; }
+	update_push_timer();
 	return ESP_OK;
 }
 
@@ -507,7 +521,12 @@ esp_err_t on_open(httpd_handle_t, int fd)
 void on_close(httpd_handle_t, int fd)
 {
 	for (Stream &st : s_stream) {
-		if (st.fd == fd) { st = {}; }
+		if (st.fd == fd) {
+			st = {};
+			--s_viewers;
+			update_push_timer();
+			break;
+		}
 	}
 	close(fd);
 }
@@ -519,6 +538,55 @@ esp_err_t get_key(httpd_req_t *req)
 {
 	if (!own_page(req)) { return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "thieu header"); }
 	return get_json<key_json>(req);
+}
+
+size_t camera_config_json(char *out, size_t size)
+{
+	const auto preview = settings_get_camera(false);
+	const auto saved = settings_get_camera(true);
+	const auto info = camera_info();
+	return snprintf(out, size,
+	                "{\"ready\":%s,\"active_hd\":%s,\"saved_hd\":%s,\"dirty\":%s,"
+	                "\"hd\":%s,\"brightness\":%d,\"contrast\":%d,\"saturation\":%d,\"hue\":%d}",
+	                info.present ? "true" : "false", info.hd ? "true" : "false", saved.hd ? "true" : "false",
+	                preview != saved ? "true" : "false", preview.hd ? "true" : "false",
+	                (int)preview.brightness, (int)preview.contrast, (int)preview.saturation, (int)preview.hue);
+}
+
+esp_err_t post_camera_config(httpd_req_t *req)
+{
+	if (!own_page(req)) { return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "thieu header"); }
+	char body[256];
+	if (!req->content_len || req->content_len >= sizeof(body)) {
+		return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "cau hinh camera khong hop le");
+	}
+	size_t got = 0;
+	while (got < req->content_len) {
+		const int bytes = httpd_req_recv(req, body + got, req->content_len - got);
+		if (bytes <= 0) { return ESP_FAIL; }
+		got += bytes;
+	}
+	body[got] = '\0';
+	cJSON *root = cJSON_ParseWithLengthOpts(body, got + 1, nullptr, true);
+	const cJSON *hd = cJSON_GetObjectItemCaseSensitive(root, "hd");
+	const cJSON *save = cJSON_GetObjectItemCaseSensitive(root, "save");
+	const bool save_requested = cJSON_IsTrue(save);
+	CameraTuning tuning;
+	tuning.hd = cJSON_IsTrue(hd);
+	const auto read_int = [&](const char *key, int32_t &value) {
+		const cJSON *node = cJSON_GetObjectItemCaseSensitive(root, key);
+		if (!cJSON_IsNumber(node) || node->valueint != node->valuedouble) { return false; }
+		value = node->valueint;
+		return true;
+	};
+	const bool valid = cJSON_IsBool(hd) && cJSON_IsBool(save) &&
+	                   read_int("brightness", tuning.brightness) && read_int("contrast", tuning.contrast) &&
+	                   read_int("saturation", tuning.saturation) && read_int("hue", tuning.hue);
+	cJSON_Delete(root);
+	const esp_err_t err = valid ? settings_set_camera(tuning, save_requested) : ESP_ERR_INVALID_ARG;
+	if (err == ESP_ERR_INVALID_ARG) { return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "cau hinh camera khong hop le"); }
+	if (err != ESP_OK) { return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "khong ghi duoc flash"); }
+	return get_json<camera_config_json>(req);
 }
 
 /* ---------- lenh ---------- */
@@ -581,6 +649,9 @@ esp_err_t get_page(httpd_req_t *req)
 	const size_t len = strcspn(req->uri, "?#");
 	for (const Page &p : kPages) {
 		if (strlen(p.uri) != len || strncmp(p.uri, req->uri, len) != 0) { continue; }
+		if (p.start != login_html_start && p.start != logo_png_start && !web_auth_session(req)) {
+			return reply(req, "302 Found", kHtml, "Location: /login.html\r\nCache-Control: no-store\r\n", "", 0);
+		}
 		/* ETag theo ban firmware: trinh duyet da co trang thi chi tra 304, khong gui lai. */
 		static char etag[20];
 		if (!etag[0]) {
@@ -629,15 +700,11 @@ void web_log_start(void)
 	if (s_log && s_log_lock) { s_log_next = esp_log_set_vprintf(log_hook); }
 }
 
-void web_tick(void)
-{
-	static int n;
-	if (s_server && ++n % 5 == 0) { httpd_queue_work(s_server, sweep, nullptr); }
-}
-
 esp_err_t web_start(void)
 {
 	ble_app_start();
+	const auto auth = web_auth_init();
+	if (auth != ESP_OK) { return auth; }
 	s_out = (char *)heap_caps_malloc(kOutSize, MALLOC_CAP_SPIRAM);
 	s_json = (char *)heap_caps_malloc(kApiSize, MALLOC_CAP_SPIRAM);
 	s_cmd_lock = xSemaphoreCreateBinary();
@@ -654,24 +721,33 @@ esp_err_t web_start(void)
 	cfg.recv_wait_timeout = 3;
 	cfg.send_wait_timeout = 3;
 	cfg.uri_match_fn = httpd_uri_match_wildcard;
-	httpd_handle_t server = nullptr;
-	const esp_err_t err = httpd_start(&server, &cfg);
-	if (err != ESP_OK) { return err; }
 	const httpd_uri_t uris[] = {
-		{"/api/state", HTTP_GET, guarded<get_json<state_json>>, nullptr},
-		{"/api/live", HTTP_GET, guarded<get_live>, nullptr},
-		{"/api/net", HTTP_GET, guarded<get_json<net_json>>, nullptr},
-		{"/api/log", HTTP_GET, guarded<get_json<status_json>>, nullptr},
-		{"/api/key", HTTP_GET, guarded<get_key>, nullptr},
-		{"/api/cmd", HTTP_POST, guarded<post_cmd>, nullptr},
-		{"/*", HTTP_GET, guarded<get_page>, nullptr},
+		{"/api/auth", HTTP_GET, web_auth_status, nullptr},
+		{"/api/login", HTTP_POST, web_auth_login, nullptr},
+		{"/api/password", HTTP_POST, web_auth_password, nullptr},
+		{"/api/logout", HTTP_POST, web_auth_logout, nullptr},
+		{"/api/state", HTTP_GET, authenticated<get_json<state_json>>, nullptr},
+		{"/api/live", HTTP_GET, get_live, nullptr},
+		{"/api/net", HTTP_GET, authenticated<get_json<net_json>>, nullptr},
+		{"/api/log", HTTP_GET, authenticated<get_json<status_json>>, nullptr},
+		{"/api/key", HTTP_GET, authenticated<get_key>, nullptr},
+		{"/api/camera", HTTP_GET, authenticated<get_json<camera_config_json>>, nullptr},
+		{"/api/camera", HTTP_POST, authenticated<post_camera_config>, nullptr},
+		{"/api/cmd", HTTP_POST, authenticated<post_cmd>, nullptr},
+		{"/*", HTTP_GET, get_page, nullptr},
 	};
-	for (const httpd_uri_t &u : uris) { httpd_register_uri_handler(server, &u); }
-	s_server = server;
+	cfg.max_uri_handlers = sizeof(uris) / sizeof(uris[0]);
+	httpd_handle_t server = nullptr;
 	esp_timer_create_args_t timer = {};
 	timer.callback = push_timer;
 	timer.name = "web_push";
-	if (esp_timer_create(&timer, &s_push_timer) == ESP_OK) { esp_timer_start_periodic(s_push_timer, kPushMs * 1000); }
-	ESP_LOGI(TAG, "web san sang, toi da %d thiet bi", kMaxDevices);
+	timer.skip_unhandled_events = true;
+	const esp_err_t timer_err = esp_timer_create(&timer, &s_push_timer);
+	if (timer_err != ESP_OK) { return timer_err; }
+	const esp_err_t err = httpd_start(&server, &cfg);
+	if (err != ESP_OK) { esp_timer_delete(s_push_timer); return err; }
+	s_server = server;
+	for (const httpd_uri_t &u : uris) { httpd_register_uri_handler(server, &u); }
+	ESP_LOGI(TAG, "Web san sang, toi da %d luong monitor", kMaxViewers);
 	return ESP_OK;
 }

@@ -7,7 +7,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/** Khoi dong cam bien va hai instance EKF2. */
+/** Khoi dong cam bien va hai instance EKF. */
 esp_err_t estimator_start(void);
 #ifdef __cplusplus
 }
@@ -37,4 +37,15 @@ EstimatorState estimator_state();
 /* Nap lai tham so va khoi tao lai EKF (sau khi hieu chuan hoac doi tham so). */
 void estimator_request_reset();
 void estimator_set_log_period(int seconds);
+void estimator_diagnostics_tick(uint64_t now);
+uint32_t estimator_stale_drops(int instance);
+
+struct EstimatorPerf {
+	uint32_t processed, published, late_over_5ms;
+	uint32_t work_mean, work_p99, work_max; /* us: dequeue -> finish */
+	uint32_t age_mean, age_p99, age_max;    /* us: timestamp IMU -> publish */
+	uint32_t wait_max, input_late, last_late_s; /* FIFO time -> dequeue, before EKF work */
+};
+const char *estimator_backend();
+EstimatorPerf estimator_perf(int instance);
 #endif

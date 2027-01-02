@@ -12,6 +12,7 @@
 #define HBQ_BLE_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -21,6 +22,7 @@ extern "C" {
 
 /** Preferred advertising name length (scan response limit ~31 bytes). */
 #define HBQ_BLE_NAME_MAX 31
+#define HBQ_BLE_ADV_URI_MAX 8
 
 typedef struct {
     /** Advertising / GAP device name (e.g. "HBQ.eNode_Gen2_ABC123"). */
@@ -28,12 +30,15 @@ typedef struct {
     /** Advertising interval min/max in 0.625 ms units. 0 = use defaults (0x20 / 0x40). */
     uint16_t adv_itvl_min;
     uint16_t adv_itvl_max;
+    /** Optional URI data provider called by the NimBLE host (up to 8 bytes). */
+    uint8_t (*adv_uri)(uint8_t data[HBQ_BLE_ADV_URI_MAX]);
 } hbq_ble_config_t;
 
 #define HBQ_BLE_CONFIG_DEFAULT() { \
     .device_name = "HBQ.DEVICE", \
     .adv_itvl_min = 0, \
     .adv_itvl_max = 0, \
+    .adv_uri = NULL, \
 }
 
 /**
@@ -56,6 +61,7 @@ void hbq_ble_send_notify(const uint8_t *data, uint16_t len);
 
 bool hbq_ble_is_connected(void);
 bool hbq_ble_is_notify_enabled(void);
+uint16_t hbq_ble_notify_capacity(void);
 
 #ifdef __cplusplus
 }

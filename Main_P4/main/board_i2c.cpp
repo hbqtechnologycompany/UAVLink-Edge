@@ -61,7 +61,8 @@ esp_err_t board_i2c_get(i2c_master_bus_handle_t *bus)
 		cfg.sda_io_num = (gpio_num_t)CONFIG_UAVLINK_I2C_PIN_SDA;
 		cfg.scl_io_num = (gpio_num_t)CONFIG_UAVLINK_I2C_PIN_SCL;
 		cfg.clk_source = I2C_CLK_SRC_DEFAULT;
-		cfg.glitch_ignore_cnt = 7;
+		cfg.glitch_ignore_cnt = 12;
+		cfg.intr_priority = 2;
 		cfg.flags.enable_internal_pullup = true;
 		const esp_err_t err = i2c_new_master_bus(&cfg, &s_bus);
 		if (err != ESP_OK) { return err; }

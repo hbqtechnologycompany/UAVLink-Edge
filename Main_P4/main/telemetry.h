@@ -19,4 +19,5 @@ struct MavStat {
 int telemetry_stats(MavStat *out, int max, float *msg_per_s, float *bytes_per_s);
 /* Goi MAVLink server gui xuong, theo loai (truong sent = so goi da nhan). */
 int telemetry_down(MavStat *out, int max, uint32_t *total);
+uint32_t telemetry_slow_sends();
 #endif

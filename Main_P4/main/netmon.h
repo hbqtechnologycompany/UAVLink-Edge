@@ -11,6 +11,8 @@
  * Khong co task rieng: gui tu task "net", nhan ngay trong lwIP.
  */
 #ifdef __cplusplus
+#include "wifi_qos.h"
+
 struct ProbeStat {
 	uint16_t sent, lost;  /* mat = khong tra loi trong 1 giay */
 	uint16_t rtt_ms, max_ms;
@@ -41,10 +43,16 @@ struct NetNow {
 	NetSec sec;
 	uint16_t video_kbps, mav_up, mav_down; /* mav_*: goi/giay */
 	uint32_t mav_sent, mav_fail, mav_recv; /* tong tu luc bat */
+	WifiQos qos;
+	uint32_t mav_send_slow;
+	uint32_t vpn_ms;
+	bool router_missed, vpn_missed;
 };
 constexpr int kNetSecs = 300;
 int netmon_seconds(NetSec *out, int max); /* cu truoc */
 NetNow netmon_now();
+struct VpnProbe { uint64_t reply_us; uint32_t rtt_ms; };
+VpnProbe netmon_vpn_probe();
 
 constexpr int kNetPointS = 10;
 constexpr int kNetPoints = 180;

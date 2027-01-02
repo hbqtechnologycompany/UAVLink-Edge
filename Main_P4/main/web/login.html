@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Đăng nhập - UAVLink P4</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header class="nav" id="nav" hidden></header>
+<main class="container" style="max-width:440px;margin:48px auto">
+  <form class="card" id="login" method="post" action="/api/login">
+    <h1 class="card-title">Đăng nhập UAVLink P4</h1>
+    <label class="form-label" for="password">Mật khẩu</label>
+    <input class="form-input" id="password" type="password" autocomplete="current-password" maxlength="96" required autofocus>
+    <p class="muted" id="loginHint" hidden>Mật khẩu mặc định là 123456.</p>
+    <p id="loginStatus" role="status" aria-live="polite"></p>
+    <button class="btn" type="submit">Đăng nhập</button>
+  </form>
+</main>
+<script src="/app.js"></script>
+<script>
+fetch("/api/auth",{cache:"no-store"}).then(r=>r.json()).then(s=>{
+  if(s.authenticated)location.replace("/");
+  else $("loginHint").hidden=s.configured;
+}).catch(()=>{});
+$("login").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const form=e.currentTarget, button=form.querySelector("button");
+  button.disabled=true;
+  $("loginStatus").textContent="Đang xác thực…";
+  try{
+    const response=await authPost("/api/login",$("password").value);
+    $("password").value="";
+    if(response.ok){location.replace("/");return;}
+    $("loginStatus").textContent=await response.text();
+  }catch(error){$("loginStatus").textContent="Board không phản hồi.";}
+  button.disabled=false;
+});
+</script>
+</body>
+</html>

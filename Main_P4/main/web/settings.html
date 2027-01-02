@@ -8,6 +8,18 @@
   <div class="card"><div class="card-title">Thiết lập cảm biến</div><div class="card-desc">Hướng lắp mạch, hiệu chuẩn con quay, gia tốc, la bàn. Làm theo hình hướng dẫn.</div><div class="card-actions"><a class="btn" href="orient.html">Mở trang thiết lập</a></div></div>
   <div class="card"><div class="card-title">Board ESP32-P4</div><div class="card-desc">Gửi lệnh trực tiếp xuống board hoặc khởi động lại.</div><div class="card-actions"><button class="btn btn-secondary" onclick="openModal('mCon')">Dòng lệnh</button><button class="btn btn-danger" id="reboot">Khởi động lại</button></div><div class="pill" id="sSys">...</div></div>
   <div class="card"><div class="card-title">Nhật ký</div><div class="card-desc">Thống kê gói MAVLink, phiên đăng nhập server và nhật ký trực tiếp của board.</div><div class="card-actions"><a class="btn btn-secondary" href="log.html">Mở nhật ký</a></div></div>
+  <div class="card"><div class="card-title">Đăng nhập Web UI</div><div class="card-actions"><button class="btn" onclick="openModal('mPass')">Đổi mật khẩu</button><button class="btn btn-secondary" id="logout">Đăng xuất</button></div></div>
+</div></div>
+<div class="modal" id="mPass"><div class="modal-content">
+  <div class="modal-header"><span class="modal-title">Đổi mật khẩu Web UI</span><button class="close-btn" onclick="closeModal('mPass')">×</button></div>
+  <form id="changePassword" method="post" action="/api/password">
+    <div class="form-group"><label class="form-label" for="currentPass">Mật khẩu hiện tại</label><input class="form-input" id="currentPass" type="password" autocomplete="current-password" maxlength="96" required></div>
+    <div class="form-group"><label class="form-label" for="newPass">Mật khẩu mới</label><input class="form-input" id="newPass" type="password" autocomplete="new-password" maxlength="96" required></div>
+    <div class="form-group"><label class="form-label" for="confirmPass">Nhập lại mật khẩu mới</label><input class="form-input" id="confirmPass" type="password" autocomplete="new-password" maxlength="96" required></div>
+    <p class="muted">Dùng 12–96 byte, hoặc nhập 123456 để dùng mật khẩu mặc định. Sau khi lưu, các phiên đăng nhập cũ sẽ hết hiệu lực.</p>
+    <p id="passwordStatus" role="status" aria-live="polite"></p>
+    <button type="submit" class="btn">Lưu mật khẩu</button>
+  </form>
 </div></div>
 <div class="modal" id="mCam"><div class="modal-content"><div class="modal-header"><span class="modal-title">Cấu hình camera</span><button class="close-btn" onclick="closeModal('mCam')">×</button></div>
   <div class="form-group"><label class="form-label">Bitrate: <span id="kv" class="mono"></span> kbit/s</label><input type="range" id="kb" min="500" max="8000" step="250" style="width:100%"></div>
@@ -20,6 +32,24 @@
 <script src="/app.js"></script>
 <script>
 const runCal=(c,t)=>{$("oT").textContent=t;cmd(c,"out");};
+$("logout").onclick=async()=>{
+  try{if((await authPost("/api/logout")).ok){location.replace("/login.html");return;}}catch(error){}
+  notify("Không đăng xuất được.",true);
+};
+$("changePassword").onsubmit=async e=>{
+  e.preventDefault();
+  const form=e.currentTarget, button=form.querySelector("button[type=submit]");
+  const next=$("newPass").value;
+  if(next!==$("confirmPass").value){$("passwordStatus").textContent="Hai mật khẩu mới chưa khớp.";return;}
+  button.disabled=true;
+  $("passwordStatus").textContent="Đang lưu…";
+  try{
+    const r=await authPost("/api/password",$("currentPass").value+"\n"+next);
+    if(r.ok){form.reset();closeModal("mPass");notify("Đã đổi mật khẩu.");}
+    else $("passwordStatus").textContent=await r.text();
+  }catch(error){$("passwordStatus").textContent="Board không phản hồi.";}
+  button.disabled=false;
+};
 $("reboot").onclick=()=>{if(confirm("Khởi động lại board?")){cmd("reboot");notify("Board đang khởi động lại, chờ khoảng 15 giây");}};
 $("kb").oninput=()=>$("kv").textContent=$("kb").value;
 $("kset").onclick=async()=>{const t=await cmd("camera bitrate "+$("kb").value);notify(t==="ESP_OK"?"Đã đặt "+$("kb").value+" kbit/s":"Lỗi: "+t,t!=="ESP_OK");closeModal("mCam");};

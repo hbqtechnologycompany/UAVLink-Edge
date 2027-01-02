@@ -20,26 +20,59 @@ static const char *TAG = "env";
 
 namespace
 {
-constexpr int kTimeoutMs = 20;
+constexpr int kTimeoutMs = 10;
 
 i2c_master_bus_handle_t s_bus;
 i2c_master_dev_handle_t s_mag, s_bmp, s_icp;
-QueueHandle_t s_queue;
+QueueHandle_t s_mag_queue, s_baro_queue;
 BaroInfo s_info = {false, false, false, -1, {}, {}};
 
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 float (*s_mag_buf)[3];
 int s_mag_cap, s_mag_count;
+EnvBusStats s_bus_stats[kEnvDevices];
+
+esp_err_t record_bus(i2c_master_dev_handle_t dev, uint8_t reg, int64_t started, esp_err_t result, bool retry = false)
+{
+	const uint32_t elapsed = esp_timer_get_time() - started;
+	const int index = dev == s_mag ? 0 : dev == s_bmp ? 1 : 2;
+	portENTER_CRITICAL(&s_lock);
+	auto &stats = s_bus_stats[index];
+	++stats.calls;
+	stats.retried += retry;
+	stats.recovered += retry && result == ESP_OK;
+	if (elapsed > stats.max_us) { stats.max_us = elapsed; }
+	if (result != ESP_OK) {
+		++stats.failures;
+		// IDF can report a hardware timeout/arbitration event as INVALID_RESPONSE.
+		// Count software deadline overruns separately from short invalid replies.
+		stats.timeouts += result == ESP_ERR_TIMEOUT || elapsed >= (retry ? 3000u : (kTimeoutMs - 1) * 1000u);
+		stats.last_reg = reg;
+		stats.last_error = result;
+		stats.last_us = elapsed;
+	}
+	portEXIT_CRITICAL(&s_lock);
+	return result;
+}
 
 esp_err_t write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t val)
 {
 	const uint8_t buf[2] = {reg, val};
-	return i2c_master_transmit(dev, buf, sizeof(buf), kTimeoutMs);
+	const auto started = esp_timer_get_time();
+	return record_bus(dev, reg, started, i2c_master_transmit(dev, buf, sizeof(buf), kTimeoutMs));
 }
 
 esp_err_t read_regs(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t *out, size_t len)
 {
-	return i2c_master_transmit_receive(dev, &reg, 1, out, len, kTimeoutMs);
+	const auto started = esp_timer_get_time();
+	const auto err = record_bus(dev, reg, started, i2c_master_transmit_receive(dev, &reg, 1, out, len, kTimeoutMs));
+	// Only retry idempotent sample reads. Never replay sensor setup or advancing ICP FIFO reads.
+	if ((err != ESP_ERR_INVALID_RESPONSE && err != ESP_ERR_TIMEOUT) ||
+	    (dev != s_mag && dev != s_bmp) || len != 6 || esp_timer_get_time() - started >= 13000) { return err; }
+	vTaskDelay(1);
+	const auto retry = esp_timer_get_time();
+	if (retry - started >= 15000) { return err; }
+	return record_bus(dev, reg, retry, i2c_master_transmit_receive(dev, &reg, 1, out, len, 4), true);
 }
 
 /* Hoi xem chip co tra loi khong; moi dia chi chi dang ky voi driver mot lan de goi lai duoc khi noi lai. */
@@ -58,7 +91,7 @@ i2c_master_dev_handle_t open_device(uint8_t addr)
 		i2c_device_config_t cfg = {};
 		cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
 		cfg.device_address = addr;
-		cfg.scl_speed_hz = 100000;
+		cfg.scl_speed_hz = 50000;
 		cfg.scl_wait_us = 5000; /* mac dinh qua ngan, hay bao timeout khi chip giu SCL */
 		if (i2c_master_bus_add_device(s_bus, &cfg, &o.dev) != ESP_OK) { o.dev = nullptr; }
 		o.addr = addr;
@@ -87,7 +120,7 @@ const char *bmp_begin()
 	if (!s_bmp) { return "khong tra loi"; }
 	uint8_t id = 0;
 	if (read_regs(s_bmp, 0x01, &id, 1) != ESP_OK || (id != 0x50 && id != 0x51)) { return "sai id"; }
-	write_reg(s_bmp, 0x7E, 0xB6);              /* soft reset */
+	if (write_reg(s_bmp, 0x7E, 0xB6) != ESP_OK) { return "reset"; }
 	vTaskDelay(pdMS_TO_TICKS(5));
 	const bool ok = write_reg(s_bmp, 0x36, 0x40 | (3 << 3)) == ESP_OK   /* bat do ap suat, OSR x8 */
 	                && write_reg(s_bmp, 0x37, 0x80 | (0x0F << 2) | 0x01) == ESP_OK; /* 50 Hz, normal mode */
@@ -332,8 +365,11 @@ bool plausible(BaroState &s, float p)
 void read_mag()
 {
 	uint8_t b[6];
-	if (!running(kMag) || read_regs(s_mag, 0x68, b, 6) != ESP_OK) { return; }
-	good(kMag, esp_timer_get_time());
+	constexpr uint8_t kMagXAutoIncrement = 0x68 | 0x80;
+	if (!running(kMag)) { return; }
+	const auto sampled = esp_timer_get_time();
+	if (read_regs(s_mag, kMagXAutoIncrement, b, sizeof(b)) != ESP_OK) { return; }
+	good(kMag, sampled);
 	float m[3];
 	for (int i = 0; i < 3; i++) { m[i] = (int16_t)(b[2 * i + 1] << 8 | b[2 * i]) * 0.0015f; } /* 1.5 mG/LSB */
 	m[2] = -m[2];  /* giong driver PX4 iis2mdc */
@@ -346,10 +382,10 @@ void read_mag()
 	const Calibration cal = settings_get_cal();
 	SensorMsg msg = {};
 	msg.type = SensorType::Mag;
-	msg.time_us = esp_timer_get_time();
+	msg.time_us = sampled;
 	for (int i = 0; i < 3; i++) { msg.v[i] = (m[i] - cal.mag_off[i]) * cal.mag_scale[i]; }
 	orient_apply(kRotMag, msg.v);
-	xQueueSend(s_queue, &msg, 0);
+	xQueueOverwrite(s_mag_queue, &msg);
 }
 
 /*
@@ -400,24 +436,26 @@ void read_baro()
 	msg.v[0] = reference;
 	msg.aux[0] = s_info.pressure_pa[active];
 	msg.aux[1] = s_info.temperature[active];
-	xQueueSend(s_queue, &msg, 0);
+	xQueueOverwrite(s_baro_queue, &msg);
 }
 
 void task(void *arg)
 {
 	TickType_t wake = xTaskGetTickCount();
 	for (uint32_t n = 0;; n++) {
-		vTaskDelayUntil(&wake, pdMS_TO_TICKS(20)); /* 50 Hz */
-		read_mag();
-		if (n % 2 == 0) { read_baro(); }           /* 25 Hz */
-		sensor_step(s_sensor[n % 3], esp_timer_get_time());
+		/* Offset the slower aids. Skip missed slots instead of bursting after recovery. */
+		if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(10))) { wake = xTaskGetTickCount(); }
+		if (n % 2 == 0) { read_mag(); }  /* 50 Hz */
+		if (n % 4 == 1) { read_baro(); } /* 25 Hz */
+		if (n % 2) { sensor_step(s_sensor[(n / 2) % 3], esp_timer_get_time()); }
 	}
 }
 } // namespace
 
-esp_err_t env_sensors_start(QueueHandle_t queue)
+esp_err_t env_sensors_start(QueueHandle_t mag, QueueHandle_t baro)
 {
-	s_queue = queue;
+	s_mag_queue = mag;
+	s_baro_queue = baro;
 	ESP_RETURN_ON_ERROR(board_i2c_get(&s_bus), TAG, "i2c bus");
 
 	const BaseType_t ok = xTaskCreatePinnedToCore(task, "env", 6144, nullptr, 5, nullptr, 0);
@@ -425,6 +463,15 @@ esp_err_t env_sensors_start(QueueHandle_t queue)
 }
 
 BaroInfo env_info() { return s_info; }
+
+EnvBusStats env_bus_stats(int index)
+{
+	if (index < 0 || index >= kEnvDevices) { return {}; }
+	portENTER_CRITICAL(&s_lock);
+	const auto stats = s_bus_stats[index];
+	portEXIT_CRITICAL(&s_lock);
+	return stats;
+}
 
 void mag_collect_start(float (*buf)[3], int capacity)
 {

@@ -1,11 +1,13 @@
 #include "camera.h"
 #include "cloud.h"
 #include "console.h"
+#include "edge_control_service.h"
 #include "esp_err.h"
 #include "estimator.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "gnss.h"
 #include "net_eth.h"
 #include "orient.h"
 #include "net_wifi.h"
@@ -25,15 +27,19 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(err);
 
+    err = web_auth_seed();
+    if (err != ESP_OK) { ESP_LOGE(TAG, "Web RNG: %s", esp_err_to_name(err)); }
     web_log_start();
     settings_init();
     orient_init();
 
-    /* Cam bien va EKF2 chay truoc mang: loi mang khong anh huong uoc luong. */
+    /* EKF va bo giam sat cam bien chay rieng truoc khi khoi dong mang. */
     err = estimator_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Estimator: %s", esp_err_to_name(err));
     }
+    err = gnss_start();
+    if (err != ESP_OK) { ESP_LOGE(TAG, "GNSS: %s", esp_err_to_name(err)); }
     /* Console truoc mang: C6 loi thi van go lenh duoc. */
     err = console_start();
     if (err != ESP_OK) {
@@ -71,5 +77,10 @@ void app_main(void)
     err = telemetry_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Telemetry: %s", esp_err_to_name(err));
+    }
+
+    err = edge_control_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Edge control: %s", esp_err_to_name(err));
     }
 }

@@ -10,10 +10,12 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
+#include "netmon.h"
 
 static const char *TAG = "rtsp";
 
@@ -41,8 +43,18 @@ uint32_t rtsp_tcp_bytes() { return s_tcp_bytes; }
 esp_err_t RtspPublisher::write_all(const uint8_t *data, size_t len)
 {
 	int waits = 0;
+	const auto qos = netmon_now().qos;
+	const bool pace = _send_deadline_us && qos.active;
+	const size_t burst = qos.rate == MavRate::Low ? 1460 : qos.rate == MavRate::Medium ? 2920 : 5840;
 	while (len > 0) {
-		const int n = send(_sock, data, len, 0);
+		if (_send_deadline_us && esp_timer_get_time() >= _send_deadline_us) { return ESP_ERR_TIMEOUT; }
+		const size_t chunk = pace && len > burst ? burst : len;
+		const int n = send(_sock, data, chunk, _send_deadline_us ? MSG_DONTWAIT : 0);
+		if (_send_deadline_us && n < 0 && (errno == EWOULDBLOCK || errno == EAGAIN ||
+		                                  errno == ENOMEM || errno == ENOBUFS)) {
+			vTaskDelay(1);
+			continue;
+		}
 		/* Het buffer tam thoi: cho, nhung khong qua 1 giay (truoc day lap mai, giu task). */
 		if (n < 0 && (errno == ENOMEM || errno == ENOBUFS) && ++waits < 200) {
 			vTaskDelay(pdMS_TO_TICKS(5));
@@ -55,6 +67,7 @@ esp_err_t RtspPublisher::write_all(const uint8_t *data, size_t len)
 		data += n;
 		len -= n;
 		s_tcp_bytes = s_tcp_bytes + n;
+		if (pace && len) { vTaskDelay(1); }
 	}
 	return ESP_OK;
 }
@@ -263,9 +276,22 @@ esp_err_t RtspPublisher::connect(const char *url)
 	setsockopt(_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 	const int yes = 1;
 	setsockopt(_sock, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
-	const int rc = ::connect(_sock, res->ai_addr, res->ai_addrlen);
+	int rc = fcntl(_sock, F_SETFL, O_NONBLOCK);
+	if (rc == 0) {
+		rc = ::connect(_sock, res->ai_addr, res->ai_addrlen);
+		if (rc != 0 && errno == EINPROGRESS) {
+			fd_set writable;
+			FD_ZERO(&writable);
+			FD_SET(_sock, &writable);
+			timeval wait{3, 0};
+			int error = 0;
+			socklen_t size = sizeof(error);
+			rc = select(_sock+1, nullptr, &writable, nullptr, &wait) == 1 &&
+			     getsockopt(_sock, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0 ? 0 : -1;
+		}
+	}
 	freeaddrinfo(res);
-	if (rc != 0) {
+	if (rc != 0 || fcntl(_sock, F_SETFL, 0) != 0) {
 		close();
 		return ESP_FAIL;
 	}
@@ -297,9 +323,12 @@ esp_err_t RtspPublisher::connect(const char *url)
 esp_err_t RtspPublisher::send_rtp(const uint8_t *prefix, size_t prefix_len, const uint8_t *data, size_t len,
                                   uint32_t ts, bool marker)
 {
-	uint8_t pkt[4 + 12 + 2 + kMaxPayload];
+	uint8_t udp_packet[4 + 12 + 2 + kMaxPayload];
 	const size_t rtp_len = 12 + prefix_len + len;
-	if (rtp_len > sizeof(pkt) - 4) { return ESP_ERR_INVALID_SIZE; }
+	const size_t packet_size = 4 + rtp_len;
+	if (packet_size > sizeof(udp_packet)) { return ESP_ERR_INVALID_SIZE; }
+	if (_udp < 0 && _out_len + packet_size > kOutSize && flush() != ESP_OK) { return ESP_FAIL; }
+	uint8_t *pkt = _udp < 0 ? _out + _out_len : udp_packet;
 	const uint8_t head[16] = {
 		'$', 0, (uint8_t)(rtp_len >> 8), (uint8_t)rtp_len,
 		0x80, (uint8_t)(96 | (marker ? 0x80 : 0)), (uint8_t)(_seq >> 8), (uint8_t)_seq,
@@ -311,9 +340,7 @@ esp_err_t RtspPublisher::send_rtp(const uint8_t *prefix, size_t prefix_len, cons
 	memcpy(pkt + 16 + prefix_len, data, len);
 	_seq++;
 	if (_udp < 0) {
-		if (_out_len + 4 + rtp_len > kOutSize && flush() != ESP_OK) { return ESP_FAIL; }
-		memcpy(_out + _out_len, pkt, 4 + rtp_len);
-		_out_len += 4 + rtp_len;
+		_out_len += packet_size;
 		return ESP_OK;
 	}
 	/* Khung I gui mot loat: het bo dem thi doi mot tick roi gui lai. */
@@ -325,7 +352,7 @@ esp_err_t RtspPublisher::send_rtp(const uint8_t *prefix, size_t prefix_len, cons
 		}
 		vTaskDelay(1);
 	}
-	return ESP_OK; /* bo goi nay, khong ngat phien */
+	return ESP_ERR_TIMEOUT; /* Khung thieu goi khong duoc dem la da gui. */
 }
 
 /* RFC 6184: NAL nho gui nguyen, NAL lon cat thanh FU-A. */
@@ -352,6 +379,13 @@ esp_err_t RtspPublisher::send_frame(const uint8_t *data, size_t len, int64_t tim
 {
 	if (_sock < 0) { return ESP_ERR_INVALID_STATE; }
 	if (!drain()) { return ESP_FAIL; }
+	/* Gioi han cho ca access unit. Neu TCP da gui mot phan, caller dong
+	 * phien de khong doc nham ranh gioi RTP hay giu khung P cu. */
+	struct ClearDeadline {
+		int64_t &value;
+		~ClearDeadline() { value = 0; }
+	} clear{_send_deadline_us};
+	_send_deadline_us = esp_timer_get_time() + 220000;
 	_out_len = 0; /* bo du lieu do cua phien truoc */
 	if (_out == nullptr) {
 		_out = (uint8_t *)heap_caps_malloc(kOutSize, MALLOC_CAP_SPIRAM);

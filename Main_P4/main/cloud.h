@@ -40,6 +40,9 @@ struct CloudInfo {
 	bool enabled, registered;
 	uint64_t session_expires; /* giay Unix, 0 neu chua co phien */
 	uint16_t refresh_s;
+	uint32_t refresh_count;
+	const char *phase;
+	uint32_t retries, retry_seconds, vpn_rtt_ms, vpn_probe_age_ms;
 };
 struct CloudKey {
 	char key[128];

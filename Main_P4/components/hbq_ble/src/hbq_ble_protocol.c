@@ -38,16 +38,17 @@ void hbq_ble_send_json_response(cJSON *resp)
 
     int total_len = (int)strlen(json_str);
     int bytes_sent = 0;
-    const int chunk_size = HBQ_BLE_CHUNK_SIZE_DEFAULT;
+    const int capacity = hbq_ble_notify_capacity();
+    const int chunk_size = capacity < HBQ_BLE_CHUNK_SIZE_DEFAULT ? capacity : HBQ_BLE_CHUNK_SIZE_DEFAULT;
 
     ESP_LOGI(TAG, "chunked TX %d bytes", total_len);
 
-    while (bytes_sent < total_len) {
+    while (chunk_size > 0 && bytes_sent < total_len && hbq_ble_is_notify_enabled()) {
         int remain = total_len - bytes_sent;
         int len_to_send = (remain > chunk_size) ? chunk_size : remain;
         hbq_ble_send_notify((const uint8_t *)(json_str + bytes_sent), (uint16_t)len_to_send);
         bytes_sent += len_to_send;
-        vTaskDelay(pdMS_TO_TICKS(HBQ_BLE_CHUNK_DELAY_MS));
+        if (bytes_sent < total_len) { vTaskDelay(pdMS_TO_TICKS(HBQ_BLE_CHUNK_DELAY_MS)); }
     }
 
     free(json_str);
@@ -99,9 +100,14 @@ static void hbq_ble_worker_task(void *pv)
         /* khong in: co mat khau va token */
 
         cJSON *resp = cJSON_CreateObject();
-        cJSON *req = cJSON_Parse(rx_json_str);
+        cJSON *req = cJSON_ParseWithOpts(rx_json_str, NULL, true);
 
         if (req) {
+            const cJSON *id = cJSON_GetObjectItemCaseSensitive(req, "Id");
+            if (cJSON_IsNumber(id) && id->valuedouble >= 1 && id->valuedouble <= UINT32_MAX &&
+                id->valuedouble == (uint32_t)id->valuedouble) {
+                cJSON_AddNumberToObject(resp, "Id", id->valuedouble);
+            }
             cJSON *cmd = cJSON_GetObjectItem(req, "Command");
             if (cmd && cJSON_IsString(cmd) && cmd->valuestring) {
                 bool found = false;

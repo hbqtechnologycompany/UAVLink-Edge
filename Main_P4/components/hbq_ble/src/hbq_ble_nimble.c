@@ -29,6 +29,10 @@ static bool s_notify_enabled = false;
 static uint16_t s_adv_itvl_min = 0x20;
 static uint16_t s_adv_itvl_max = 0x40;
 static bool s_inited = false;
+static uint8_t (*s_read_adv_uri)(uint8_t *);
+static uint8_t s_adv_uri[HBQ_BLE_ADV_URI_MAX];
+static uint8_t s_adv_uri_len;
+static struct ble_npl_callout s_adv_refresh;
 
 /* Nordic UART Service UUIDs (LSB order for NimBLE) */
 /* Service: 6e400001-b5a3-f393-e0a9-e50e24dcca9e */
@@ -48,6 +52,64 @@ static const ble_uuid128_t s_notify_uuid =
 
 static void ble_advertise(void);
 
+/* Tool writes 20-byte fragments. Keep one bounded JSON object per connection.
+ * Count only braces outside strings (SSID/password may contain quotes or braces). */
+static char s_rx[HBQ_BLE_REQUEST_MAX + 1];
+static size_t s_used, s_depth;
+static bool s_quoted, s_escaped;
+
+static void reset_rx(void)
+{
+    s_used = s_depth = 0;
+    s_quoted = s_escaped = false;
+}
+
+static int receive_write(struct os_mbuf *om)
+{
+    const uint16_t len = OS_MBUF_PKTLEN(om);
+    if (len > HBQ_BLE_REQUEST_MAX - s_used) {
+        reset_rx();
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    if (os_mbuf_copydata(om, 0, len, s_rx + s_used) != 0) {
+        reset_rx();
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    const size_t end = s_used + len;
+    for (size_t i = s_used; i < end; i++) {
+        char c = s_rx[i];
+        if (!s_depth && (c == ' ' || c == '\r' || c == '\n' || c == '\t')) { continue; }
+        if (!s_depth && c != '{') {
+            reset_rx();
+            return BLE_ATT_ERR_UNLIKELY;
+        }
+        if (s_quoted) {
+            if (s_escaped) { s_escaped = false; }
+            else if (c == '\\') { s_escaped = true; }
+            else if (c == '"') { s_quoted = false; }
+        } else if (c == '"') { s_quoted = true; }
+        else if (c == '{') { s_depth++; }
+        else if (c == '}' && --s_depth == 0) {
+            for (size_t j = i + 1; j < end; j++) {
+                if (!strchr(" \r\n\t", s_rx[j])) {
+                    reset_rx();
+                    return BLE_ATT_ERR_UNLIKELY;
+                }
+            }
+            s_rx[i + 1] = '\0';
+            char *json = strdup(s_rx);
+            reset_rx();
+            if (!json || !hbq_ble_protocol_enqueue_rx(json)) {
+                free(json);
+                return BLE_ATT_ERR_INSUFFICIENT_RES;
+            }
+            return 0;
+        }
+    }
+    s_used = s_depth ? end : 0;
+    return 0;
+}
+
 static int gatts_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                            struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
@@ -56,24 +118,7 @@ static int gatts_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     (void)arg;
 
     if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
-        uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
-        if (len == 0) {
-            return 0;
-        }
-
-        char *json_str = (char *)malloc(len + 1);
-        if (!json_str) {
-            return BLE_ATT_ERR_INSUFFICIENT_RES;
-        }
-
-        os_mbuf_copydata(ctxt->om, 0, len, json_str);
-        json_str[len] = '\0';
-        ESP_LOGI(TAG, "RX %d byte", (int)len); /* co mat khau va token: khong in */
-
-        if (!hbq_ble_protocol_enqueue_rx(json_str)) {
-            free(json_str);
-        }
-        return 0;
+        return receive_write(ctxt->om);
     }
 
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
@@ -127,6 +172,7 @@ static int ble_gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "Disconnected; reason=%d", event->disconnect.reason);
+        reset_rx();
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         s_notify_enabled = false;
         ble_advertise();
@@ -151,27 +197,46 @@ static int ble_gap_event(struct ble_gap_event *event, void *arg)
     return 0;
 }
 
-static void ble_advertise(void)
+static int set_advertisement(bool force)
 {
-    struct ble_gap_adv_params adv_params;
-    struct ble_hs_adv_fields fields;
-    struct ble_hs_adv_fields rsp_fields;
-    int rc;
+    uint8_t uri[sizeof(s_adv_uri)];
+    uint8_t len = s_read_adv_uri ? s_read_adv_uri(uri) : 0;
+    if (len > sizeof(uri)) { return BLE_HS_EINVAL; }
+    if (!force && len == s_adv_uri_len && memcmp(uri, s_adv_uri, len) == 0) { return 0; }
+    memcpy(s_adv_uri, uri, len);
 
-    memset(&fields, 0, sizeof(fields));
-    memset(&rsp_fields, 0, sizeof(rsp_fields));
-
+    struct ble_hs_adv_fields fields = {0};
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-    fields.uuids128 = (ble_uuid128_t[]){s_svc_uuid};
+    fields.uuids128 = &s_svc_uuid;
     fields.num_uuids128 = 1;
     fields.uuids128_is_complete = 1;
+    fields.uri = s_adv_uri;
+    fields.uri_len = len;
 
-    rc = ble_gap_adv_set_fields(&fields);
+    int rc = ble_gap_adv_set_fields(&fields);
+    s_adv_uri_len = rc == 0 ? len : UINT8_MAX; /* Retry a failed refresh. */
+    return rc;
+}
+
+static void refresh_advertisement(struct ble_npl_event *event)
+{
+    (void)event;
+    if (ble_gap_adv_active()) {
+        int rc = set_advertisement(false);
+        if (rc) { ESP_LOGW(TAG, "adv update rc=%d", rc); }
+    }
+    ble_npl_callout_reset(&s_adv_refresh, ble_npl_time_ms_to_ticks32(2000));
+}
+
+static void ble_advertise(void)
+{
+    int rc = set_advertisement(true);
     if (rc != 0) {
         ESP_LOGE(TAG, "adv fields rc=%d", rc);
         return;
     }
 
+    struct ble_hs_adv_fields rsp_fields = {0};
     rsp_fields.name = (uint8_t *)s_ble_name;
     rsp_fields.name_len = strlen(s_ble_name);
     rsp_fields.name_is_complete = 1;
@@ -182,7 +247,7 @@ static void ble_advertise(void)
         return;
     }
 
-    memset(&adv_params, 0, sizeof(adv_params));
+    struct ble_gap_adv_params adv_params = {0};
     adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
     adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
     adv_params.itvl_min = s_adv_itvl_min;
@@ -214,10 +279,12 @@ static void ble_on_sync(void)
 
     ble_svc_gap_device_name_set(s_ble_name);
     ble_advertise();
+    if (s_read_adv_uri) { ble_npl_callout_reset(&s_adv_refresh, ble_npl_time_ms_to_ticks32(2000)); }
 }
 
 static void ble_on_reset(int reason)
 {
+    if (s_read_adv_uri) { ble_npl_callout_stop(&s_adv_refresh); }
     ESP_LOGE(TAG, "Host reset; reason=%d", reason);
 }
 
@@ -258,6 +325,12 @@ bool hbq_ble_is_connected(void)
 bool hbq_ble_is_notify_enabled(void)
 {
     return s_notify_enabled;
+}
+
+uint16_t hbq_ble_notify_capacity(void)
+{
+    uint16_t mtu = s_conn_handle == BLE_HS_CONN_HANDLE_NONE ? 0 : ble_att_mtu(s_conn_handle);
+    return mtu > 3 ? mtu - 3 : 0;
 }
 
 void hbq_ble_send_notify(const uint8_t *data, uint16_t len)
@@ -301,6 +374,7 @@ esp_err_t hbq_ble_init(const hbq_ble_config_t *cfg)
     if (cfg->adv_itvl_max) {
         s_adv_itvl_max = cfg->adv_itvl_max;
     }
+    s_read_adv_uri = cfg->adv_uri;
 
     esp_err_t ret = hbq_ble_protocol_init();
     if (ret != ESP_OK) {
@@ -330,6 +404,9 @@ esp_err_t hbq_ble_init(const hbq_ble_config_t *cfg)
         return ESP_FAIL;
     }
 
+    if (s_read_adv_uri) {
+        ble_npl_callout_init(&s_adv_refresh, nimble_port_get_dflt_eventq(), refresh_advertisement, NULL);
+    }
     nimble_port_freertos_init(ble_host_task);
     s_inited = true;
     ESP_LOGI(TAG, "init OK, name=%s", s_ble_name);
@@ -339,6 +416,7 @@ esp_err_t hbq_ble_init(const hbq_ble_config_t *cfg)
 esp_err_t hbq_ble_deinit(void)
 {
     ESP_LOGI(TAG, "Stopping NimBLE...");
+    if (s_read_adv_uri) { ble_npl_callout_stop(&s_adv_refresh); }
     int rc = nimble_port_stop();
     if (rc == 0) {
         nimble_port_deinit();

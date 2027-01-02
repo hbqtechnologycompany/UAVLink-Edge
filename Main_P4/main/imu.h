@@ -18,6 +18,8 @@ struct ImuInfo {
 	uint32_t errors;      /* loi truyen / tran FIFO */
 };
 ImuInfo imu_info(int instance);
+void imu_fifo_stats(int index, uint32_t &bad, uint32_t &faults, uint8_t &header);
+uint32_t imu_queue_drops(int instance);
 
 /* Thu thap du lieu THO (chua hieu chuan) cho hieu chuan. */
 struct ImuStats {

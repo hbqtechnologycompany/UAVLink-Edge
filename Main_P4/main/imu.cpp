@@ -4,6 +4,7 @@
  */
 #include "imu.h"
 
+#include <atomic>
 #include <math.h>
 #include <string.h>
 
@@ -13,7 +14,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
-#include "modules/sensors/Integrator.hpp"
+#include "imu_integral.h"
 #include "sdkconfig.h"
 #include "orient.h"
 #include "settings.h"
@@ -24,7 +25,6 @@ namespace
 {
 constexpr float kOneG = 9.80665f;
 constexpr float kDegToRad = (float)M_PI / 180.f;
-constexpr float kOutputDt = 0.005f;       /* 200 Hz toi EKF */
 constexpr int kFrame = 20;                /* byte moi goi FIFO */
 constexpr int kFramesPerXfer = 3;         /* SPI khong DMA: toi da 64 byte moi lan */
 constexpr int kMaxFramesPerPoll = 24;
@@ -36,8 +36,7 @@ struct Imu {
 	Chip chip = Chip::None;
 	int cs = -1;
 	float dt = 0.f;                   /* chu ky mau, uoc luong lai tu so mau thuc te */
-	sensors::IntegratorConing gyro_int;
-	sensors::Integrator accel_int;
+	ImuIntegral integral;
 	bool clip[3] = {};
 	float temperature = 0.f;
 	float accel_lp[3] = {};
@@ -46,14 +45,28 @@ struct Imu {
 	uint32_t rate_n = 0;
 	int64_t last_data = 0;
 	int stuck = 0;
+	std::atomic<uint32_t> bad_header{}, fifo_faults{};
+	std::atomic<uint8_t> last_header{};
+	enum class Phase { Reset, Program, Enable, Flush, Running } phase = Phase::Reset;
+	int64_t resume_us = 0;
 	uint8_t last_frame[12] = {};
 	ImuInfo info = {};
 };
 
 Imu s_imu[kImuCount];
 QueueHandle_t s_queue;
+std::atomic<uint32_t> s_queue_drops[kImuCount];
 
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+ImuInfo s_info[kImuCount]{};
+
+void publish_info()
+{
+	portENTER_CRITICAL(&s_lock);
+	for (int i = 0; i < kImuCount; ++i) { s_info[i] = s_imu[i].info; }
+	portEXIT_CRITICAL(&s_lock);
+}
+
 ImuStats s_stats[kImuCount];
 bool s_collect;
 
@@ -94,8 +107,13 @@ Chip detect(const Imu &imu)
 	return Chip::None;
 }
 
-void fifo_flush(const Imu &imu)
+void fifo_flush(Imu &imu)
 {
+	imu.integral.restart();
+	imu.rate_t0 = 0;
+	imu.still_time = 0.f;
+	imu.stuck = 0;
+	memset(imu.clip, 0, sizeof(imu.clip));
 	if (imu.chip == Chip::Icm42688) {
 		write_reg(imu, 0x4B, 0x02);                         /* SIGNAL_PATH_RESET: FIFO_FLUSH */
 	} else {
@@ -103,12 +121,46 @@ void fifo_flush(const Imu &imu)
 	}
 }
 
-void configure(Imu &imu)
+void program_sensor(Imu &imu);
+void enable_fifo(Imu &imu);
+
+/* The healthy lane must keep publishing during the other chip's 65 ms reset. */
+void configure_step(Imu &imu)
+{
+	using Phase = Imu::Phase;
+	const int64_t now = esp_timer_get_time();
+	if (now < imu.resume_us) { return; }
+	if (imu.phase == Phase::Reset) {
+		if (imu.chip == Chip::Icm42688) {
+			write_reg(imu, 0x76, 0x00);
+			write_reg(imu, 0x11, 0x01);
+		} else {
+			write_reg(imu, 0x7F, 0x02);
+		}
+		imu.phase = Phase::Program;
+		imu.resume_us = esp_timer_get_time() + 5000;
+		return;
+	}
+	if (imu.phase == Phase::Program) {
+		program_sensor(imu);
+		imu.phase = Phase::Enable;
+		imu.resume_us = esp_timer_get_time() + 50000;
+		return;
+	}
+	if (imu.phase == Phase::Enable) {
+		enable_fifo(imu);
+		imu.phase = Phase::Flush;
+		imu.resume_us = esp_timer_get_time() + 10000;
+		return;
+	}
+	fifo_flush(imu);
+	imu.last_data = esp_timer_get_time();
+	imu.phase = Phase::Running;
+}
+
+void program_sensor(Imu &imu)
 {
 	if (imu.chip == Chip::Icm42688) {
-		write_reg(imu, 0x76, 0x00);
-		write_reg(imu, 0x11, 0x01);       /* DEVICE_CONFIG: soft reset */
-		vTaskDelay(pdMS_TO_TICKS(5));
 		write_reg(imu, 0x4C, 0x33);       /* big endian, dem FIFO theo byte, tat I2C */
 		/* Tat adaptive full-scale range (INTF_CONFIG1 bit 7:6 = 01) nhu PX4: de bat thi gyro co the bi do. */
 		write_reg(imu, 0x4D, (read_reg(imu, 0x4D) & ~0x80) | 0x40);
@@ -125,17 +177,20 @@ void configure(Imu &imu)
 		write_reg(imu, 0x05, 0x80);
 		write_reg(imu, 0x76, 0x00);
 		write_reg(imu, 0x4E, 0x0F);       /* accel + gyro low noise */
-		vTaskDelay(pdMS_TO_TICKS(50));
+	} else {
+		write_reg(imu, 0x1C, 0x05);       /* gyro 4000 dps, 1600 Hz */
+		write_reg(imu, 0x1B, 0x05);       /* accel 32 g, 1600 Hz */
+		write_reg(imu, 0x10, 0x0F);       /* accel + gyro low noise */
+	}
+}
+
+void enable_fifo(Imu &imu)
+{
+	if (imu.chip == Chip::Icm42688) {
 		write_reg(imu, 0x5F, 0x17);       /* FIFO: 20 bit + nhiet do + gyro + accel */
 		write_reg(imu, 0x16, 0x40);       /* FIFO stream */
 		imu.dt = 1.f / 2000.f;
 	} else {
-		write_reg(imu, 0x7F, 0x02);       /* REG_MISC2: soft reset */
-		vTaskDelay(pdMS_TO_TICKS(5));
-		write_reg(imu, 0x1C, 0x05);       /* gyro 4000 dps, 1600 Hz */
-		write_reg(imu, 0x1B, 0x05);       /* accel 32 g, 1600 Hz */
-		write_reg(imu, 0x10, 0x0F);       /* accel + gyro low noise */
-		vTaskDelay(pdMS_TO_TICKS(50));
 		write_reg(imu, 0x21, 0x00);
 		write_reg(imu, 0x1D, 0x07);       /* bypass, do sau 2K */
 		write_reg(imu, 0x1D, 0x47);       /* stream */
@@ -143,12 +198,6 @@ void configure(Imu &imu)
 		write_reg(imu, 0x21, 0x0F);       /* bat FIFO */
 		imu.dt = 1.f / 1600.f;
 	}
-	vTaskDelay(pdMS_TO_TICKS(10));
-	fifo_flush(imu);
-	imu.gyro_int.reset();
-	imu.accel_int.reset();
-	imu.rate_t0 = 0;
-	imu.stuck = 0;
 }
 
 int fifo_frames(const Imu &imu)
@@ -241,8 +290,8 @@ void process_frame(int index, const uint8_t *f, const Calibration &cal)
 
 	orient_apply(index, gyro); /* kRotImu0, kRotImu1 = 0, 1 */
 	orient_apply(index, accel);
-	imu.gyro_int.put(matrix::Vector3f(gyro[0], gyro[1], gyro[2]), imu.dt);
-	imu.accel_int.put(matrix::Vector3f(accel[0], accel[1], accel[2]), imu.dt);
+	imu.integral.put(matrix::Vector3f(gyro[0], gyro[1], gyro[2]),
+	                 matrix::Vector3f(accel[0], accel[1], accel[2]), imu.dt);
 
 	const float gyro_norm = sqrtf(gyro[0] * gyro[0] + gyro[1] * gyro[1] + gyro[2] * gyro[2]);
 	const float acc_norm = sqrtf(accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2]);
@@ -253,13 +302,9 @@ void process_frame(int index, const uint8_t *f, const Calibration &cal)
 void publish(int index, int64_t now)
 {
 	Imu &imu = s_imu[index];
-	if (imu.gyro_int.integral_dt() < kOutputDt - imu.dt * 0.5f) { return; }
-
-	imu.gyro_int.set_reset_samples(1);
-	imu.accel_int.set_reset_samples(1);
 	matrix::Vector3f dang, dvel;
-	uint32_t dt_g = 0, dt_a = 0;
-	if (!imu.gyro_int.reset(dang, dt_g) || !imu.accel_int.reset(dvel, dt_a)) { return; }
+	uint32_t dt_g = 0;
+	if (!imu.integral.take(imu.dt, dang, dvel, dt_g)) { return; }
 
 	SensorMsg msg = {};
 	msg.type = SensorType::Imu;
@@ -274,7 +319,7 @@ void publish(int index, int64_t now)
 	}
 	msg.aux[0] = imu.temperature;
 	msg.at_rest = imu.still_time > 1.f;
-	xQueueSend(s_queue, &msg, 0);
+	if (xQueueSend(s_queue, &msg, 0) != pdTRUE) { ++s_queue_drops[index]; }
 }
 
 void poll(int index, const Calibration &cal)
@@ -284,11 +329,12 @@ void poll(int index, const Calibration &cal)
 	const int64_t now = esp_timer_get_time();
 
 	if (frames < 0 || frames >= 2048 / kFrame - 2) {   /* loi hoac tran FIFO */
+		imu.fifo_faults++;
 		imu.info.errors++;
 		fifo_flush(imu);
-		imu.rate_t0 = 0;
 		return;
 	}
+	const int available = frames;
 	if (frames > kMaxFramesPerPoll) { frames = kMaxFramesPerPoll; }
 
 	int done = 0;
@@ -298,15 +344,17 @@ void poll(int index, const Calibration &cal)
 		const uint8_t reg = imu.chip == Chip::Icm42688 ? 0x30 : 0x14;
 		if (xfer(imu, reg | 0x80, nullptr, buf, n * kFrame) != ESP_OK) {
 			imu.info.errors++;
+			fifo_flush(imu);
 			return;
 		}
 		for (int i = 0; i < n; i++) {
 			const uint8_t *f = buf + i * kFrame;
 			/* Header: khong rong (bit7), co accel, gyro va du lieu 20 bit. */
 			if ((f[0] & 0xF0) != 0x70) {
+				++imu.bad_header;
+				imu.last_header = f[0];
 				imu.info.errors++;
 				fifo_flush(imu);
-				imu.rate_t0 = 0;
 				return;
 			}
 			/* Du lieu y het nhau lien tuc = chip treo. */
@@ -315,7 +363,10 @@ void poll(int index, const Calibration &cal)
 			if (imu.stuck < 200) {
 				process_frame(index, f, cal);
 				imu.last_data = now;
-				publish(index, now - (int64_t)((frames - done - 1 - i) * imu.dt * 1e6f));
+				publish(index, now - (int64_t)((available - done - 1 - i) * imu.dt * 1e6f));
+			} else if (imu.stuck == 200) {
+				imu.integral.restart();
+				imu.still_time = 0.f;
 			}
 			imu.rate_n++;
 		}
@@ -349,24 +400,23 @@ void task(void *arg)
 		}
 	}
 	for (uint32_t n = 0;; n++) {
-		vTaskDelayUntil(&wake, pdMS_TO_TICKS(2));
-		if (n % 50 == 0) { cal = settings_get_cal(); }
+		if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(1))) { wake = xTaskGetTickCount(); }
+		if (n % 100 == 0) { cal = settings_get_cal(); }
 
 		for (int i = 0; i < kImuCount; i++) {
 			Imu &imu = s_imu[i];
 			if (imu.chip == Chip::None) { continue; }
+			if (imu.phase != Imu::Phase::Running) { configure_step(imu); continue; }
 			poll(i, cal);
 
 			/* 500 ms khong co mau hop le: cau hinh lai chip. */
 			const int64_t now = esp_timer_get_time();
 			if (now - imu.last_data > 500000) {
-				ESP_LOGE(TAG, "%s khong co du lieu, khoi tao lai", imu.info.name);
 				imu.info.errors++;
-				configure(imu);
-				imu.last_data = esp_timer_get_time();
-				wake = xTaskGetTickCount();
+				imu.phase = Imu::Phase::Reset;
 			}
 		}
+		if (n % 50 == 0) { publish_info(); }
 	}
 }
 } // namespace
@@ -392,6 +442,7 @@ esp_err_t imu_start(QueueHandle_t queue)
 		dev.address_bits = 8;
 		dev.mode = 3;
 		dev.clock_speed_hz = CONFIG_UAVLINK_IMU_SPI_HZ;
+		dev.cs_ena_posttrans = 2;
 		dev.spics_io_num = imu.cs;
 		dev.queue_size = 1;
 		ESP_RETURN_ON_ERROR(spi_bus_add_device(BOARD_IMU_SPI_HOST, &dev, &imu.spi), TAG, "spi device");
@@ -413,18 +464,36 @@ esp_err_t imu_start(QueueHandle_t queue)
 		}
 		imu.info.present = true;
 		imu.info.name = imu.chip == Chip::Icm42688 ? "ICM-42688-P" : "ICM-45686";
-		configure(imu);
-		imu.last_data = esp_timer_get_time();
+		while (imu.phase != Imu::Phase::Running) {
+			configure_step(imu);
+			vTaskDelay(1);
+		}
 		ESP_LOGI(TAG, "CS%d: %s", i + 1, imu.info.name);
 		found++;
 	}
 	ESP_RETURN_ON_FALSE(found > 0, ESP_ERR_NOT_FOUND, TAG, "khong co IMU nao (kiem tra day va nguon 3V3)");
 
-	const BaseType_t ok = xTaskCreatePinnedToCore(task, "imu", 6144, nullptr, configMAX_PRIORITIES - 2, nullptr, 1);
+	publish_info();
+	const BaseType_t ok = xTaskCreatePinnedToCore(task, "imu", 6144, nullptr, configMAX_PRIORITIES - 1, nullptr, 1);
 	return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
-ImuInfo imu_info(int instance) { return s_imu[instance].info; }
+ImuInfo imu_info(int instance)
+{
+	portENTER_CRITICAL(&s_lock);
+	const auto result = s_info[instance];
+	portEXIT_CRITICAL(&s_lock);
+	return result;
+}
+void imu_fifo_stats(int index, uint32_t &bad, uint32_t &faults, uint8_t &header)
+{
+	const auto &imu = s_imu[index];
+	bad = imu.bad_header;
+	faults = imu.fifo_faults;
+	header = imu.last_header;
+}
+
+uint32_t imu_queue_drops(int instance) { return s_queue_drops[instance].load(); }
 
 void imu_collect_start()
 {

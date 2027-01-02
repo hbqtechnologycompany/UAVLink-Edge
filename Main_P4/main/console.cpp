@@ -8,6 +8,7 @@
 #include "calibration.h"
 #include "camera.h"
 #include "cloud.h"
+#include "edge_control_service.h"
 #include "env_sensors.h"
 #include "esp_check.h"
 #include "esp_console.h"
@@ -15,7 +16,9 @@
 #include "esp_system.h"
 #include "esp_wifi.h"
 #include "estimator.h"
+#include "gnss.h"
 #include "imu.h"
+#include "mission_service.h"
 #include "sdkconfig.h"
 #include "board_i2c.h"
 #include "driver/i2c_master.h"
@@ -28,6 +31,7 @@
 #include "tbinfo.h"
 #include "settings.h"
 #include "vibration.h"
+#include "web_auth.h"
 
 #include "cmdout.h"
 #define printf con_printf /* ket qua hien ca tren web */
@@ -89,6 +93,141 @@ int cmd_cal(int argc, char **argv)
 	return 1;
 }
 
+int cmd_ekfperf(int, char **)
+{
+	printf("%s | us | p99: upper bound of 25 us bucket\n", estimator_backend());
+	for (int i = 0; i < kImuCount; ++i) {
+		const auto perf = estimator_perf(i);
+		uint32_t bad, faults;
+		uint8_t header;
+		imu_fifo_stats(i, bad, faults, header);
+		printf("  IMU%d processed %u published %u queue_drop %u stale_drop %u age_gt_5000 %u\n"
+		       "    work mean/p99/max %u/%u/%u | age mean/p99/max %u/%u/%u\n",
+		       i, (unsigned)perf.processed, (unsigned)perf.published, (unsigned)imu_queue_drops(i),
+		       (unsigned)estimator_stale_drops(i),
+		       (unsigned)perf.late_over_5ms, (unsigned)perf.work_mean, (unsigned)perf.work_p99,
+		       (unsigned)perf.work_max, (unsigned)perf.age_mean, (unsigned)perf.age_p99, (unsigned)perf.age_max);
+		printf("    wait_us max %u input_gt_5000 %u last_late_s %u errors %u fifo_faults %u bad_header %u last 0x%02x\n", (unsigned)perf.wait_max,
+		       (unsigned)perf.input_late, (unsigned)perf.last_late_s, (unsigned)imu_info(i).errors, (unsigned)faults, (unsigned)bad, header);
+	}
+	const char *devices[kEnvDevices] = {"IIS2MDC", "BMP581", "ICP20100"};
+	for (int i = 0; i < kEnvDevices; ++i) {
+		const auto b = env_bus_stats(i);
+		printf("I2C %s calls %u errors %u timeout %u max_us %u last_reg 0x%02x last_err %s last_us %u retry %u recovered %u\n",
+		       devices[i], (unsigned)b.calls, (unsigned)b.failures, (unsigned)b.timeouts, (unsigned)b.max_us,
+		       b.last_reg, esp_err_to_name(b.last_error), (unsigned)b.last_us, (unsigned)b.retried, (unsigned)b.recovered);
+	}
+	return 0;
+}
+
+int cmd_controlsim(int argc, char **argv)
+{
+	if (argc == 2 && strcmp(argv[1], "test") == 0) {
+		const bool ok = control_preview_selftest();
+		printf("controlsim test %s\n", ok ? "PASS" : "FAIL");
+		return !ok;
+	}
+	if (argc == 2 && strcmp(argv[1], "status") != 0) {
+		constexpr VehicleProfile profiles[] = {VehicleProfile::Quad, VehicleProfile::Hex, VehicleProfile::Rover};
+		bool matched = false;
+		for (const auto profile : profiles) {
+			if (strcmp(argv[1], vehicle_profile_name(profile)) != 0) { continue; }
+			matched = true;
+			const auto err = settings_set_vehicle(profile);
+			if (err != ESP_OK) { printf("%s\n", esp_err_to_name(err)); return 1; }
+			break;
+		}
+		if (!matched) {
+			printf("controlsim [status | test | quad | hex | rover]\n");
+			return 1;
+		}
+	} else if (argc > 2) {
+		printf("controlsim [status | test | quad | hex | rover]\n");
+		return 1;
+	}
+	const auto p = control_preview_status();
+	printf("controlsim %s %s pitch %d roll %d throttle %d yaw %d accepted %u rejected %u\n",
+	       vehicle_profile_name(p.profile), p.fresh ? "fresh" : "idle", p.x, p.y, p.z, p.yaw,
+	       (unsigned)p.received, (unsigned)p.rejected);
+	return 0;
+}
+
+int cmd_gps(int, char **)
+{
+	const auto gps = gnss_info();
+	printf("GPS mode %u | UART 0x%x | active %d | good 0x%x | conflict %d | switches %u | %s\n",
+	       (unsigned)gps.mode, (unsigned)gps.uart_mask, gps.nav.active + 1, (unsigned)gps.nav.good_mask,
+	       gps.nav.conflict, (unsigned)gps.nav.switches, estimate_phase_name(gps.estimate));
+	for (unsigned i = 0; i < gps.mode; ++i) {
+		const auto &fix = gps.receiver[i];
+		printf("  GPS%u fix %u | sats %u | hacc %.2f m | sacc %.2f m/s | PDOP %.2f\n",
+		       i+1, (unsigned)fix.fix, (unsigned)fix.satellites, (double)fix.hacc, (double)fix.sacc, (double)fix.pdop);
+	}
+	if (gps.nav.valid) {
+		printf("  N %.2f m E %.2f m | VN %.2f m/s VE %.2f m/s\n", (double)gps.nav.north, (double)gps.nav.east,
+		       (double)gps.nav.vn, (double)gps.nav.ve);
+	}
+	return 0;
+}
+
+int cmd_mission(int, char **)
+{
+	printf("mission %u/%u items (plan storage)\n", (unsigned)mission_count(), (unsigned)kMissionCapacity);
+	return 0;
+}
+
+int cmd_edge(int argc, char **argv)
+{
+	if (argc == 2 && strcmp(argv[1], "events") == 0) {
+		EdgeEvent events[kEdgeEventCount];
+		const unsigned count = edge_control_events(events);
+		printf("edge events %u\n", count);
+		for (unsigned i = 0; i < count; ++i) {
+			const auto &e = events[i];
+			printf("edge event ms %u %s %s reason %s item %u work_us %u gap_us %u replay %u\n",
+			       unsigned(e.uptime_ms), vehicle_profile_name(e.profile), edge_mode_name(e.mode),
+			       edge_stop_name(e.reason), unsigned(e.index), unsigned(e.work_us), unsigned(e.gap_us), unsigned(e.replay));
+		}
+		return 0;
+	}
+	if (argc == 1 || (argc == 2 && strcmp(argv[1], "status") == 0)) {
+		const auto s = edge_control_status();
+		const auto &o = s.output;
+		const auto &b = s.budget;
+		printf("edge %s %s reason %s item %u/%u replay %u frames %u io_model %u\n",
+		       vehicle_profile_name(o.profile), edge_mode_name(o.mode), edge_stop_name(o.reason),
+		       unsigned(o.index), unsigned(o.count), unsigned(s.bench_active), unsigned(s.bench_frames), unsigned(s.io_model_ready));
+		printf("edge timing samples %u mean_us %u max_us %u budget_us %u over %u missed %u stack_free %u max_gap_us %u\n",
+		       unsigned(b.samples), unsigned(b.samples ? b.total_us / b.samples : 0), unsigned(b.maximum_us),
+		       unsigned(kEdgeBudgetUs), unsigned(b.over_budget), unsigned(b.missed), unsigned(s.stack_free),
+		       unsigned(b.max_gap_us));
+		if (o.profile == VehicleProfile::Rover) {
+			printf("edge demand drive %.3f steering %.3f\n", double(o.rover.drive), double(o.rover.steering));
+		} else {
+			printf("edge demand roll %.3f pitch %.3f yaw_rate %.3f climb %.3f\n",
+			       double(o.drone.roll), double(o.drone.pitch), double(o.drone.yaw_rate), double(o.drone.climb));
+		}
+		return 0;
+	}
+	struct Request { const char *action; const char *profile; EdgeCommand command; };
+	constexpr Request requests[] = {{"stop", nullptr, EdgeCommand::Stop}, {"manual", nullptr, EdgeCommand::Manual},
+		{"mission", nullptr, EdgeCommand::Mission}, {"bench", "rover", EdgeCommand::BenchRover},
+		{"bench", "quad", EdgeCommand::BenchQuad}, {"bench", "hex", EdgeCommand::BenchHex}};
+	for (const auto &r : requests) {
+		if (strcmp(argv[1], r.action) == 0 && ((argc == 2 && !r.profile) ||
+		    (argc == 3 && r.profile && strcmp(argv[2], r.profile) == 0))) {
+			if (!edge_control_request(r.command)) {
+				printf("edge busy or unavailable\n");
+				return 1;
+			}
+			printf("edge queued %s\n", r.action);
+			return 0;
+		}
+	}
+	printf("edge [status | events | manual | mission | stop | bench rover|quad|hex]\n");
+	return 1;
+}
+
 int cmd_param(int argc, char **argv)
 {
 	const char *what = argc > 1 ? argv[1] : "list";
@@ -133,6 +272,7 @@ int cmd_camera(int argc, char **argv)
 		const CameraInfo c = camera_info();
 		char url[160];
 		settings_get_cam_url(url, sizeof(url));
+		const bool explicit_url = url[0] != '\0';
 		if (url[0] == '\0') { cloud_camera_url(url, sizeof(url)); }
 		printf("camera %s %dx%d | chup %.1f fps | phat %s %.1f fps %.0f kbit/s\n", c.present ? "OK" : "khong co",
 		       c.width, c.height, (double)c.capture_fps, c.streaming ? "co" : "khong", (double)c.stream_fps,
@@ -140,16 +280,34 @@ int cmd_camera(int argc, char **argv)
 		printf("khung %u, loi %u, so lan ket noi %u\nurl: %s\nbitrate dat: %d kbit/s\n", (unsigned)c.frames,
 		       (unsigned)c.errors, (unsigned)c.connects, url[0] ? url : "(trong: xem truc tiep rtsp://<ip-P4>:8554/cam0)",
 		       settings_get_cam_kbps());
-		printf("gui %.1f ms/khung, bo %u khung do mang cham\n", (double)c.send_ms, (unsigned)c.skipped);
+		printf("nguon dich RTSP: %s\n", explicit_url ? "camera url" : "tu dong");
+		printf("H264 %s | muc tieu %d fps | ma hoa %.1f fps | bitrate dang dung %d kbit/s\n",
+		       c.scaled ? (c.hd ? "SD sensor" : "scaled") : "native",
+		       c.target_fps, (double)c.encoded_fps, c.active_kbps);
+		printf("che do %s | gui %.1f ms/khung, bo %u khung do mang cham\n",
+		       c.mode == VideoMode::Auto ? "auto" : c.mode == VideoMode::Small ? "small" : "native",
+		       (double)c.send_ms, (unsigned)c.skipped);
+		if (c.present) {
+			printf("CSI -> ISP YUV420 -> %sH264 DMA | ISP crop %s\n", c.scaled && !c.hd ? "PPA -> " : "",
+			       c.isp_crop ? "on" : "off");
+		}
 		return 0;
 	}
 	esp_err_t err = ESP_ERR_INVALID_ARG;
 	if (strcmp(what, "url") == 0 && argc == 3) {
 		err = settings_set_cam_url(strcmp(argv[2], "off") == 0 ? "" : argv[2]);
+		if (err == ESP_OK) { camera_restart_stream(); }
 	} else if (strcmp(what, "bitrate") == 0 && argc == 3) {
 		err = settings_set_cam_kbps(atoi(argv[2]));
+	} else if (strcmp(what, "profile") == 0 && argc == 3) {
+		const bool automatic = strcmp(argv[2], "auto") == 0;
+		const bool native = strcmp(argv[2], "native") == 0;
+		const bool small = strcmp(argv[2], "small") == 0;
+		if (automatic || native || small) {
+			err = camera_set_mode(automatic ? VideoMode::Auto : small ? VideoMode::Small : VideoMode::Native)
+			      ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+		}
 	}
-	if (err == ESP_OK) { camera_restart_stream(); }
 	printf("%s\n", esp_err_to_name(err));
 	return err != ESP_OK;
 }
@@ -298,6 +456,11 @@ esp_err_t console_start(void)
 
 	esp_console_register_help_command();
 	add("status", "Trang thai EKF va cam bien", cmd_status);
+	add("ekfperf", "Thoi gian xu ly EKF va do tuoi mau khi xuat", cmd_ekfperf);
+	add("controlsim", "Kiem tra QCC: controlsim [status | test | quad | hex | rover]", cmd_controlsim);
+	add("mission", "So waypoint da luu tu QCloudStation", cmd_mission);
+	add("edge", "Controller mo phong, ngan sach CPU va kiem tra I/O", cmd_edge);
+	add("gps", "Trang thai bo thu GPS va uoc luong", cmd_gps);
 	add("orient", "Huong cam bien: orient | check | apply | set <phan> <0..23> | reset", orient_command);
 	add("cal", "Hieu chuan: gyro | accel | mag [giay] | show | clear", cmd_cal);
 	add("param", "Tham so EKF2: list | set <ten> <gia_tri> | reset", cmd_param);
@@ -310,5 +473,6 @@ esp_err_t console_start(void)
 	add("c6ota", "Nap firmware C6 tu phan vung ota_1", cmd_c6ota);
 	add("log", "Chu ky in trang thai (giay), 0 = tat", cmd_log);
 	add("reboot", "Khoi dong lai", cmd_reboot);
+	add("webpass", "Khoi phuc mat khau Web UI: webpass reset", web_auth_console);
 	return esp_console_start_repl(repl);
 }

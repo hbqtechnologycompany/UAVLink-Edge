@@ -19,6 +19,7 @@ extern "C" {
 typedef void (*hbq_ble_cmd_handler_t)(cJSON *req, cJSON *resp);
 
 #define HBQ_BLE_MAX_COMMANDS      24
+#define HBQ_BLE_REQUEST_MAX       767
 #define HBQ_BLE_CHUNK_SIZE_DEFAULT 200
 #define HBQ_BLE_CHUNK_DELAY_MS     20
 

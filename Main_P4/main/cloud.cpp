@@ -1,5 +1,9 @@
 #include "cloud.h"
 
+#include <atomic>
+#include <algorithm>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +12,7 @@
 #include <unistd.h>
 
 #include "camera.h"
+#include "cloud_fsm.h"
 #include "cmdout.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -23,6 +28,7 @@
 #include "lwip/ip4.h"
 #include "lwip/tcpip.h"
 #include "nvs.h"
+#include "netmon.h"
 #include "sodium.h"
 #include "rtsp.h"
 #include "tbinfo.h"
@@ -65,11 +71,14 @@ struct Session {
 
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 char s_state[128] = "Đang tắt";
-bool s_peer_up;                  /* da bat tay WireGuard */
+std::atomic<bool> s_online, s_vpn_up, s_register, s_reload;
+std::atomic<bool> s_tb_refresh{true};
+CloudFsm::Phase s_phase = CloudFsm::Phase::Disabled;
+uint32_t s_retries, s_retry_seconds, s_probe_rtt, s_probe_age = UINT32_MAX;
+uint32_t s_refresh_count;
 CloudKey s_key;                 /* ma truy cap co thoi han */
-volatile int s_key_op, s_key_hours; /* 0: khong co viec, 1: tao, 2: xem, 3: xoa */
+std::atomic<int> s_key_request; /* -2 xem, -1 xoa, >0 tao: so gio */
 char s_vpn_ip[20];
-volatile bool s_vpn_up, s_register, s_reload;
 
 wireguard_config_t s_wg_cfg;
 wireguard_ctx_t s_wg_ctx;
@@ -96,21 +105,24 @@ void state(const char *fmt, ...)
 
 void load()
 {
-	memset(&s_cfg, 0, sizeof(s_cfg));
+	Config cfg = {};
 	nvs_handle_t h;
-	if (nvs_open(kNs, NVS_READONLY, &h) != ESP_OK) { return; }
-	auto str = [h](const char *key, char *out, size_t cap) {
-		size_t n = cap;
-		if (nvs_get_str(h, key, out, &n) != ESP_OK) { out[0] = '\0'; }
-	};
-	str("host", s_cfg.host, sizeof(s_cfg.host));
-	str("uuid", s_cfg.uuid, sizeof(s_cfg.uuid));
-	str("shared", s_cfg.shared, sizeof(s_cfg.shared));
-	str("secret", s_cfg.secret, sizeof(s_cfg.secret));
-	size_t n = sizeof(s_cfg.wg_key);
-	s_cfg.has_key = nvs_get_blob(h, "wgkey", s_cfg.wg_key, &n) == ESP_OK && n == sizeof(s_cfg.wg_key);
-	nvs_get_u8(h, "on", &s_cfg.enabled);
-	nvs_close(h);
+	if (nvs_open(kNs, NVS_READONLY, &h) == ESP_OK) {
+		auto str = [h](const char *key, char *out, size_t cap) {
+			if (nvs_get_str(h, key, out, &cap) != ESP_OK) { out[0] = '\0'; }
+		};
+		str("host", cfg.host, sizeof(cfg.host));
+		str("uuid", cfg.uuid, sizeof(cfg.uuid));
+		str("shared", cfg.shared, sizeof(cfg.shared));
+		str("secret", cfg.secret, sizeof(cfg.secret));
+		size_t n = sizeof(cfg.wg_key);
+		cfg.has_key = nvs_get_blob(h, "wgkey", cfg.wg_key, &n) == ESP_OK && n == sizeof(cfg.wg_key);
+		nvs_get_u8(h, "on", &cfg.enabled);
+		nvs_close(h);
+	}
+	portENTER_CRITICAL(&s_lock);
+	s_cfg = cfg;
+	portEXIT_CRITICAL(&s_lock);
 }
 
 esp_err_t save_str(const char *key, const char *value)
@@ -170,11 +182,19 @@ struct Writer {
 struct Reader {
 	int fd;
 	bool ok = true;
+	int64_t deadline = esp_timer_get_time() + 6000000;
 	void raw(void *out, size_t n)
 	{
 		uint8_t *p = (uint8_t *)out;
 		while (ok && n > 0) {
-			const int r = recv(fd, p, n, 0);
+			const int64_t left = deadline - esp_timer_get_time();
+			if (left <= 0) { ok = false; break; }
+			timeval wait{long(left/1000000), long(left%1000000)};
+			fd_set readable;
+			FD_ZERO(&readable);
+			FD_SET(fd, &readable);
+			if (select(fd+1, &readable, nullptr, nullptr, &wait) <= 0) { ok = false; break; }
+			const int r = recv(fd, p, n, MSG_DONTWAIT);
 			if (r <= 0) { ok = false; break; }
 			p += r;
 			n -= r;
@@ -222,10 +242,22 @@ int tcp_connect(const char *host)
 	if (!inet_aton(host, &to.sin_addr)) { return -1; }
 	const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	if (fd < 0) { return -1; }
-	const timeval tv = {10, 0};
+	const timeval tv = {4, 0};
 	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-	if (connect(fd, (sockaddr *)&to, sizeof(to)) != 0) {
+	if (fcntl(fd, F_SETFL, O_NONBLOCK) < 0) { close(fd); return -1; }
+	int rc = connect(fd, (sockaddr *)&to, sizeof(to));
+	if (rc != 0 && errno == EINPROGRESS) {
+		fd_set writable;
+		FD_ZERO(&writable);
+		FD_SET(fd, &writable);
+		timeval wait{4, 0};
+		int error = 0;
+		socklen_t size = sizeof(error);
+		rc = select(fd+1, nullptr, &writable, nullptr, &wait) == 1 &&
+		     getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0 ? 0 : -1;
+	}
+	if (rc != 0 || fcntl(fd, F_SETFL, 0) != 0) {
 		close(fd);
 		return -1;
 	}
@@ -295,9 +327,15 @@ bool do_register()
 				char secret[sizeof(s_cfg.secret)];
 				r.str(secret, sizeof(secret));
 				if (r.ok && secret[0] && save_str("secret", secret) == ESP_OK) {
-					memcpy(s_cfg.secret, secret, sizeof(secret));
+					portENTER_CRITICAL(&s_lock);
+					strlcpy(s_cfg.secret, secret, sizeof(s_cfg.secret));
+					portEXIT_CRITICAL(&s_lock);
 					state("Đăng ký thành công");
 					done = true;
+				} else if (r.ok && secret[0]) {
+					state("Lỗi đăng ký: không lưu được khóa thiết bị");
+				} else if (r.ok) {
+					state("Lỗi đăng ký: khóa thiết bị rỗng");
 				}
 			}
 		}
@@ -402,10 +440,11 @@ bool refresh(int fd)
 	if (!w.send_to(fd) || !r.expect(SESSION_REFRESH_ACK) || r.u8() != 0) { return false; }
 	const uint64_t expires = r.u64();
 	const uint16_t interval = r.u16();
-	if (!r.ok) { return false; }
+	if (!r.ok || expires <= (uint64_t)time(nullptr)) { return false; }
 	portENTER_CRITICAL(&s_lock);
 	s_sess.expires = expires;
 	s_sess.interval = interval;
+	++s_refresh_count;
 	portEXIT_CRITICAL(&s_lock);
 	return true;
 }
@@ -456,7 +495,9 @@ bool vpn_start(int fd)
 		return true;
 	}
 	vpn_stop();
+	portENTER_CRITICAL(&s_lock);
 	strlcpy(s_vpn_ip, ip, sizeof(s_vpn_ip));
+	portEXIT_CRITICAL(&s_lock);
 	strlcpy(s_wg_peer, peer, sizeof(s_wg_peer));
 	strlcpy(s_wg_endpoint, endpoint, sizeof(s_wg_endpoint));
 	s_wg_port = port;
@@ -479,7 +520,10 @@ bool vpn_start(int fd)
 	s_wg_via = netif_default;
 	esp_err_t err = esp_wireguard_init(&s_wg_cfg, &s_wg_ctx);
 	if (err == ESP_OK) { err = esp_wireguard_connect(&s_wg_ctx); }
-	if (err == ESP_OK) { err = esp_wireguard_add_allowed_ip(&s_wg_ctx, "10.8.0.0", "255.255.0.0"); }
+	if (err == ESP_OK) {
+		err = esp_wireguard_add_allowed_ip(&s_wg_ctx, "10.8.0.0", "255.255.0.0");
+		if (err != ESP_OK) { esp_wireguard_disconnect(&s_wg_ctx); }
+	}
 	UNLOCK_TCPIP_CORE();
 	if (err != ESP_OK) { state("Lỗi WireGuard: %s", esp_err_to_name(err)); return false; }
 	s_wg_running = true;
@@ -612,7 +656,6 @@ bool have_time()
 			3, ESP_SNTP_SERVER_LIST("time.google.com", "time.cloudflare.com", "pool.ntp.org"));
 		started = esp_netif_sntp_init(&cfg) == ESP_OK;
 	}
-	esp_netif_sntp_sync_wait(pdMS_TO_TICKS(5000));
 	return time(nullptr) > 1750000000;
 }
 
@@ -627,115 +670,184 @@ void end_session(int &fd)
 	portEXIT_CRITICAL(&s_lock);
 }
 
-/*
- * May trang thai, moi giay mot buoc:
- *   Off -> Net -> Time -> Auth -> Online
- * Loi o dau thi ve Auth (co gian cach); doi cau hinh hoac xin dang ky thi ve Off.
- */
-enum class St { Off, Net, Time, Register, Auth, Online };
-volatile St s_st = St::Off;
+using Phase = CloudFsm::Phase;
+using Action = CloudFsm::Action;
 
-int64_t refresh_at() { return esp_timer_get_time() + (int64_t)(s_sess.interval ? s_sess.interval : 30) * 1000000; }
-
-void step_off()
+const char *phase_name(Phase phase)
 {
-	if (!s_cfg.enabled && !s_register) { state("Đang tắt"); }
-	else if (!s_cfg.host[0] || !s_cfg.uuid[0] || !s_cfg.shared[0]) { state("Chưa cấu hình"); }
-	else { s_st = St::Net; }
+	switch (phase) {
+	case Phase::Disabled: return "disabled";
+	case Phase::Config: return "config";
+	case Phase::Link: return "link";
+	case Phase::Clock: return "clock";
+	case Phase::Registration: return "registration";
+	case Phase::Retry: return "backoff";
+	case Phase::Auth: return "auth";
+	case Phase::Tunnel: return "handshake";
+	case Phase::Online: return "online";
+	case Phase::Degraded: return "degraded";
+	}
+	return "unknown";
 }
 
-/* Tra ve trang thai tiep theo khi dang giu phien. */
-St step_online(int &fd, int64_t &next, int64_t &next_refresh)
+void publish_link(const CloudFsm &fsm, uint64_t now, uint32_t age, uint32_t rtt)
 {
-	const int64_t now = esp_timer_get_time();
-	if (s_wg_running && netif_default != s_wg_via) {
-		state("Đổi đường mạng, đang kết nối lại");
-		vpn_stop();
-		end_session(fd);
-		camera_restart_stream();
-		next = now + 2000000;
-		return St::Net;
-	}
-	if (now >= next_refresh) {
-		if (!refresh(fd)) {
-			state("Mất phiên, đang xác thực lại");
-			end_session(fd);
-			next = now + 3000000;
-			return St::Net;
+	const auto phase = fsm.phase();
+	switch (phase) {
+	case Phase::Disabled: state("Đang tắt"); break;
+	case Phase::Config: state("Chưa cấu hình"); break;
+	case Phase::Link: state("Chờ có mạng"); break;
+	case Phase::Clock: state("Chờ đồng bộ giờ từ Internet"); break;
+	case Phase::Registration:
+		if (!s_register && !s_cfg.secret[0] && strncmp(s_state, "Lỗi đăng ký", strlen("Lỗi đăng ký"))) {
+			state("Chưa đăng ký");
 		}
-		next_refresh = refresh_at();
+		break;
+	case Phase::Online: state("Đã kết nối"); break;
+	case Phase::Degraded: state("Đường truyền suy giảm"); break;
+	case Phase::Tunnel: state("Đã xác thực, chờ bắt tay VPN"); break;
+	default: break; // retain the last protocol result during backoff
 	}
-	if (s_key_op) {
-		key_run(fd, s_key_op, s_key_hours);
-		s_key_op = 0;
-	}
-	s_peer_up = peer_up();
-	state(s_peer_up ? "Đã kết nối" : "Đã xác thực, chờ bắt tay VPN");
-	return St::Online;
+	portENTER_CRITICAL(&s_lock);
+	s_phase = phase;
+	s_retries = fsm.failures();
+	s_retry_seconds = fsm.retry_seconds(now);
+	s_probe_age = age;
+	s_probe_rtt = rtt;
+	portEXIT_CRITICAL(&s_lock);
 }
 
-void task(void *arg)
+uint64_t refresh_at()
 {
+	const uint64_t now = time(nullptr);
+	const uint64_t until = s_sess.expires > now + 5 ? s_sess.expires - now - 5 : 1;
+	const auto seconds = std::clamp<uint64_t>(s_sess.interval ? s_sess.interval : 30, 1, until);
+	return esp_timer_get_time()/1000 + seconds*1000;
+}
+
+struct Route {
+	netif *via;
+	uint32_t addr;
+	bool operator==(const Route &other) const { return via == other.via && addr == other.addr; }
+};
+
+Route route()
+{
+	LOCK_TCPIP_CORE();
+	auto *n = netif_default;
+	Route result = {n, n && netif_is_up(n) && netif_is_link_up(n) ? ip4_addr_get_u32(netif_ip4_addr(n)) : 0};
+	UNLOCK_TCPIP_CORE();
+	return result;
+}
+
+bool tcp_open(int fd)
+{
+	uint8_t byte;
+	const int rc = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+	return rc > 0 || (rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+}
+
+void task(void *)
+{
+	CloudFsm fsm;
 	int fd = -1;
-	int64_t next = 0, next_refresh = 0;
-	tbinfo_refresh();
-	for (;;) {
-		vTaskDelay(pdMS_TO_TICKS(1000));
-		if (s_reload) {
-			s_reload = false;
-			end_session(fd);
-			vpn_stop();
-			load();
-			tbinfo_refresh();
-			camera_restart_stream();
-			next = 0;
-			s_st = St::Off;
-		}
-		if (s_register && s_st != St::Register) {
-			end_session(fd);
-			s_st = St::Off;
-		}
-		if (have_ip()) { tbinfo_run(); }
+	uint64_t next_refresh = 0, tunnel_us = 0;
+	Route connected_route = {};
+	const auto close_link = [&] {
+		s_online = false;
+		end_session(fd);
+		vpn_stop();
+		connected_route = {};
+	};
+	const auto retry = [&] {
+		close_link();
+		fsm.retry(esp_timer_get_time()/1000, esp_random() % 501);
+	};
 
-		switch (s_st) {
-		case St::Off:
-			step_off();
+	for (;;) {
+		vTaskDelay(pdMS_TO_TICKS(500));
+		if (s_reload.exchange(false)) {
+			close_link();
+			load();
+			s_tb_refresh = true;
+			fsm.reset();
+			camera_restart_stream();
+		}
+		const auto current = route();
+		if (fd >= 0 && !tcp_open(fd)) {
+			state("Mất TCP, đang kết nối lại");
+			retry();
+		}
+
+		const bool changed = fd >= 0 && !(current == connected_route);
+		const bool peer = fd >= 0 && !changed && peer_up();
+		const auto now_us = uint64_t(esp_timer_get_time());
+		const uint64_t now = now_us/1000;
+		const VpnProbe probe = fd >= 0 ? netmon_vpn_probe() : VpnProbe{};
+		const uint32_t age = probe.reply_us > tunnel_us && probe.reply_us <= now_us
+		                     ? (now_us - probe.reply_us)/1000 : UINT32_MAX;
+		const bool registered = s_cfg.secret[0] != 0;
+		const bool want_register = s_register.load();
+		const bool configured = s_cfg.host[0] && s_cfg.uuid[0] && s_cfg.shared[0];
+		const bool clock_ok = current.addr && (s_cfg.enabled || want_register) && configured && have_time();
+		const auto action = fsm.step({
+			now, s_cfg.enabled != 0, configured, registered, want_register, current.addr != 0,
+			clock_ok, changed, fd >= 0, now >= next_refresh, peer, age, probe.rtt_ms
+		});
+		switch (action) {
+		case Action::Close:
+			state(changed ? "Đổi đường mạng, đang kết nối lại" : "Mất đường truyền server, đang kết nối lại");
+			retry();
+			if (changed) { camera_restart_stream(); }
 			break;
-		case St::Net:
-			if (have_ip()) { s_st = St::Time; } else { state("Chờ có mạng"); }
+		case Action::Register:
+			close_link();
+			if (s_register.exchange(false) && do_register()) { fsm.reset(); }
+			else { fsm.retry(esp_timer_get_time()/1000, 0); }
 			break;
-		case St::Time:
-			if (!have_time()) { state("Chờ đồng bộ giờ từ Internet"); }
-			else { s_st = s_register ? St::Register : St::Auth; }
-			break;
-		case St::Register:
-			s_register = false;
-			do_register();
-			next = esp_timer_get_time() + 5000000; /* giu ket qua tren man hinh */
-			s_st = s_cfg.enabled ? St::Auth : St::Off;
-			break;
-		case St::Auth:
-			if (esp_timer_get_time() < next) { break; }
-			if (!have_ip()) { s_st = St::Net; break; }
-			if (!s_cfg.secret[0]) {
-				if (strncmp(s_state, "Lỗi đăng ký", strlen("Lỗi đăng ký")) != 0) { state("Chưa đăng ký"); }
-				break;
-			}
-			next = esp_timer_get_time() + 15000000;
+		case Action::Authenticate:
 			fd = authenticate();
-			if (fd < 0) { break; }
-			if (!vpn_start(fd)) {
-				end_session(fd);
+			if (fd < 0 || !vpn_start(fd)) { retry(); break; }
+			tunnel_us = esp_timer_get_time();
+			// Keep the registration key and renew the new session on every connection.
+			if (!refresh(fd)) {
+				state("Không gia hạn được phiên mới, đang kết nối lại");
+				retry();
 				break;
 			}
-			s_key_op = 2; /* hoi ma dang co de web hien ngay, ca sau khi khoi dong lai */
+			connected_route = current;
 			next_refresh = refresh_at();
-			s_st = St::Online;
+			fsm.authenticated(tunnel_us/1000);
+			{
+				int empty = 0;
+				s_key_request.compare_exchange_strong(empty, -2);
+			}
 			break;
-		case St::Online:
-			s_st = step_online(fd, next, next_refresh);
+		case Action::Refresh:
+			if (!refresh(fd)) {
+				state("Mất phiên, đang xác thực lại");
+				retry();
+			} else { next_refresh = refresh_at(); }
+			break;
+		case Action::Idle:
+			if (fd >= 0) {
+				const int request = s_key_request.exchange(0);
+				if (request) { key_run(fd, request > 0 ? 1 : request == -1 ? 3 : 2, request); }
+			}
 			break;
 		}
+		const auto phase = fsm.phase();
+		s_online = fd >= 0 && peer && (phase == Phase::Online || phase == Phase::Degraded);
+		publish_link(fsm, now, age, age == UINT32_MAX ? 0 : probe.rtt_ms);
+	}
+}
+
+void thingsboard_task(void *)
+{
+	for (;;) {
+		if (s_tb_refresh.exchange(false)) { tbinfo_refresh(); }
+		vTaskDelay(pdMS_TO_TICKS(1000));
+		if (have_ip()) { tbinfo_run(); }
 	}
 }
 
@@ -786,7 +898,11 @@ esp_err_t cloud_start(void)
 {
 	if (randombytes_set_implementation(&s_rng) != 0 || sodium_init() < 0) { return ESP_FAIL; }
 	load();
-	return xTaskCreatePinnedToCore(task, "cloud", 8192, nullptr, 4, nullptr, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+	if (xTaskCreatePinnedToCore(task, "cloud", 8192, nullptr, 4, nullptr, 0) != pdPASS) { return ESP_ERR_NO_MEM; }
+	if (xTaskCreatePinnedToCore(thingsboard_task, "thingsboard", 6144, nullptr, 2, nullptr, 0) != pdPASS) {
+		ESP_LOGW(TAG, "khong tao duoc task ThingsBoard");
+	}
+	return ESP_OK;
 }
 
 CloudInfo cloud_info()
@@ -796,12 +912,18 @@ CloudInfo cloud_info()
 	memcpy(i.state, s_state, sizeof(i.state));
 	i.session_expires = s_sess.valid ? s_sess.expires : 0;
 	i.refresh_s = s_sess.valid ? s_sess.interval : 0;
-	portEXIT_CRITICAL(&s_lock);
+	i.refresh_count = s_refresh_count;
+	i.phase = phase_name(s_phase);
+	i.retries = s_retries;
+	i.retry_seconds = s_retry_seconds;
+	i.vpn_rtt_ms = s_probe_rtt;
+	i.vpn_probe_age_ms = s_probe_age;
 	strlcpy(i.host, s_cfg.host, sizeof(i.host));
 	strlcpy(i.uuid, s_cfg.uuid, sizeof(i.uuid));
 	if (s_vpn_up) { strlcpy(i.vpn_ip, s_vpn_ip, sizeof(i.vpn_ip)); }
 	i.enabled = s_cfg.enabled;
 	i.registered = s_cfg.secret[0] != '\0';
+	portEXIT_CRITICAL(&s_lock);
 	return i;
 }
 
@@ -824,9 +946,17 @@ int cloud_command(int argc, char **argv)
 		memcpy(st, s_state, sizeof(st));
 		portEXIT_CRITICAL(&s_lock);
 		printf("server: %s\n", st);
-		printf("host %s | uuid %s | %s | %s | vpn %s\n", s_cfg.host[0] ? s_cfg.host : "-",
-		       s_cfg.uuid[0] ? s_cfg.uuid : "-", s_cfg.enabled ? "bat" : "tat",
-		       s_cfg.secret[0] ? "da dang ky" : "chua dang ky", s_vpn_up ? s_vpn_ip : "-");
+		const auto info = cloud_info();
+		printf("phase %s | retry %u | backoff %u s | VPN RTT %u ms\n",
+		       info.phase, (unsigned)info.retries, (unsigned)info.retry_seconds, (unsigned)info.vpn_rtt_ms);
+		printf("host %s | uuid %s | %s | %s | vpn %s\n", info.host[0] ? info.host : "-",
+		       info.uuid[0] ? info.uuid : "-", info.enabled ? "bat" : "tat",
+		       info.registered ? "da dang ky" : "chua dang ky", info.vpn_ip[0] ? info.vpn_ip : "-");
+		return 0;
+	}
+	if (strcmp(what, "reconnect") == 0 && argc == 2) {
+		s_reload = true;
+		printf("Dang khoi tao lai phien server\n");
 		return 0;
 	}
 	if (strcmp(what, "set") == 0 && argc == 5) {
@@ -840,7 +970,8 @@ int cloud_command(int argc, char **argv)
 			return 1;
 		}
 		esp_err_t err = ESP_OK;
-		if (strcmp(uuid, s_cfg.uuid) != 0 || strcmp(argv[2], s_cfg.host) != 0) { err = save_str("secret", ""); }
+		const auto info = cloud_info();
+		if (strcmp(uuid, info.uuid) != 0 || strcmp(argv[2], info.host) != 0) { err = save_str("secret", ""); }
 		if (err == ESP_OK) { err = save_str("host", argv[2]); }
 		if (err == ESP_OK) { err = save_str("uuid", uuid); }
 		if (err == ESP_OK) { err = save_str("shared", argv[4]); }
@@ -854,10 +985,9 @@ int cloud_command(int argc, char **argv)
 		return 0;
 	}
 	if (strcmp(what, "key") == 0 && argc == 3) {
-		if (!s_sess.valid) { printf("Chua ket noi server\n"); return 1; }
+		if (!cloud_info().session_expires) { printf("Chua ket noi server\n"); return 1; }
 		const int hours = atoi(argv[2]);
-		s_key_hours = hours > 720 ? 720 : hours;
-		s_key_op = hours > 0 ? 1 : strcmp(argv[2], "delete") == 0 ? 3 : 2;
+		s_key_request = hours > 0 ? std::min(hours, 720) : strcmp(argv[2], "delete") == 0 ? -1 : -2;
 		printf("Dang gui yeu cau ma truy cap\n");
 		return 0;
 	}
@@ -867,11 +997,11 @@ int cloud_command(int argc, char **argv)
 		printf("%s\n", esp_err_to_name(err));
 		return err != ESP_OK;
 	}
-	printf("server | server set <ip> <uuid|new> <shared_secret> | server register | server on | server off | server key <so gio|show|delete>\n");
+	printf("server | server set <ip> <uuid|new> <shared_secret> | server register | server on | server off | server reconnect | server key <so gio|show|delete>\n");
 	return 1;
 }
 
-bool cloud_online() { return s_st == St::Online && s_peer_up; }
+bool cloud_online() { return s_online.load(); }
 
 bool cloud_vpn_target(uint32_t *addr, uint16_t *port)
 {
@@ -916,7 +1046,8 @@ size_t cloud_keepalive(uint8_t *buf, uint8_t sysid, uint8_t compid)
 
 bool cloud_camera_url(char *url, size_t len)
 {
-	if (!s_cfg.enabled || !s_cfg.host[0] || !s_cfg.uuid[0] || !s_cfg.secret[0]) { return false; }
-	snprintf(url, len, "rtsp://%s:%u/%s/cam0", s_cfg.host, kRtspPort, s_cfg.uuid);
+	const auto info = cloud_info();
+	if (!info.enabled || !info.host[0] || !info.uuid[0] || !info.registered) { return false; }
+	snprintf(url, len, "rtsp://%s:%u/%s/cam0", info.host, kRtspPort, info.uuid);
 	return true;
 }

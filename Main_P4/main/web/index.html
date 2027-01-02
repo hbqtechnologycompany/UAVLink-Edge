@@ -126,7 +126,7 @@ function draw(){
   tile(2,s.wifi.rssi?wave(s.wifi.rssi)[1]:s.eth?0:2,s.eth?"Ethernet":s.wifi.ssid||"Chưa nối",s.wifi.rssi?s.wifi.rssi+" dBm":"");
   tile(3,s.cam.ok?s.cam.pushing||!on?0:1:2,s.cam.ok?s.cam.pushing?"Đang phát":"Sẵn sàng":"Không có",s.cam.ok?s.cam.fps.toFixed(0)+" fps "+(s.cam.kbps/1000).toFixed(1)+" Mbit/s":"");
   tile(4,!s.imu.live?2:miss.length?1:0,got+"/6 hoạt động",s.imu.live?got===6?"Đủ cảm biến":"Thiếu "+Object.keys(n).filter(k=>!n[k]).join(", "):"IMU không trả lời");
-  put("s2",s.eth||s.wifi.ip);put("s3",(s.ram/1024).toFixed(0)+" KB");put("s6",s.viewers+"/3");
+  put("s2",s.eth||s.wifi.ip);put("s3",(s.ram/1024).toFixed(0)+" KB");put("s6",s.viewers+"/"+s.max_viewers);
 }
 /* Mỗi giây một điểm [kbit/s, sóng, trễ, chập chờn]; điểm mới nhất luôn ở mép phải. */
 function plot(){

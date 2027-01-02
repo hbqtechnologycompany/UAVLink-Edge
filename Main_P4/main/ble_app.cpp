@@ -45,6 +45,79 @@ bool wifi_up(const char *ssid, char *ip_out, size_t cap, int *rssi)
 	return true;
 }
 
+void on_describe(cJSON *, cJSON *resp)
+{
+	cJSON_AddStringToObject(resp, "Response", "ToolDescribe");
+	cJSON_AddStringToObject(resp, "Protocol", "HBQ-MGMT");
+	cJSON_AddNumberToObject(resp, "Version", 1);
+	cJSON_AddStringToObject(resp, "Correlation", "Id");
+	cJSON_AddStringToObject(resp, "Family", "UAVLink");
+	cJSON_AddStringToObject(resp, "ConfigSchema", "hbq.uavlink.readonly.v1");
+	cJSON_AddBoolToObject(resp, "ReadOnly", true);
+	cJSON_AddNumberToObject(resp, "RequestMaxBytes", HBQ_BLE_REQUEST_MAX);
+	cJSON_AddNumberToObject(resp, "ResponseMaxBytes", 1024);
+	const char *commands[] = {"ToolDescribe", "DeviceInform", "GetStatus"};
+	cJSON_AddItemToObject(resp, "Commands", cJSON_CreateStringArray(commands, 3));
+}
+
+/* Doc IP hien tai tu netif, khong quet song hay gui RPC toi C6 khi Tool hoi. */
+esp_ip4_addr_t interface_ip(const char *key)
+{
+	esp_netif_t *netif = esp_netif_get_handle_from_ifkey(key);
+	esp_netif_ip_info_t info = {};
+	if (netif && esp_netif_is_netif_up(netif) && esp_netif_get_ip_info(netif, &info) == ESP_OK) {
+		return info.ip;
+	}
+	return {};
+}
+
+/* 31 bytes: flags (3), NUS UUID (18), URI (10). 0x01 is the empty URI scheme;
+ * U = Wi-Fi (zero means offline), E = Ethernet. IPv4 is unpadded base64url. */
+uint8_t discovery_uri(uint8_t data[HBQ_BLE_ADV_URI_MAX])
+{
+	static constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+	auto ip = interface_ip("WIFI_STA_DEF");
+	data[0] = 0x01;
+	data[1] = 'U';
+	if (!ip.addr) {
+		ip = interface_ip("ETH_DEF");
+		if (ip.addr) { data[1] = 'E'; }
+	}
+	const uint8_t a = esp_ip4_addr1(&ip), b = esp_ip4_addr2(&ip);
+	const uint8_t c = esp_ip4_addr3(&ip), d = esp_ip4_addr4(&ip);
+	data[2] = alphabet[a >> 2];
+	data[3] = alphabet[((a & 3) << 4) | (b >> 4)];
+	data[4] = alphabet[((b & 15) << 2) | (c >> 6)];
+	data[5] = alphabet[c & 63];
+	data[6] = alphabet[d >> 2];
+	data[7] = alphabet[(d & 3) << 4];
+	return HBQ_BLE_ADV_URI_MAX;
+}
+
+void add_network(cJSON *resp, bool status)
+{
+	const auto wifi = interface_ip("WIFI_STA_DEF");
+	const auto address = wifi.addr ? wifi : interface_ip("ETH_DEF");
+	char ip[16] = "";
+	if (address.addr) { snprintf(ip, sizeof(ip), IPSTR, IP2STR(&address)); }
+	if (ip[0]) { cJSON_AddStringToObject(resp, "IP", ip); }
+	if (status) {
+		cJSON *network = cJSON_AddObjectToObject(resp, "Network");
+		cJSON_AddStringToObject(network, "interface", wifi.addr ? "Wi-Fi" : ip[0] ? "Ethernet" : "Unknown");
+		cJSON_AddBoolToObject(network, "connected", ip[0] != '\0');
+		cJSON_AddStringToObject(network, "ip", ip);
+		cJSON *sta_status = cJSON_AddObjectToObject(resp, "WiFi");
+		cJSON_AddBoolToObject(sta_status, "connected", wifi.addr != 0);
+		cJSON_AddStringToObject(sta_status, "ip", wifi.addr ? ip : "");
+	}
+}
+
+void on_status(cJSON *, cJSON *resp)
+{
+	cJSON_AddStringToObject(resp, "Response", "GetStatus");
+	add_network(resp, true);
+}
+
 void on_inform(cJSON *, cJSON *resp)
 {
 	cJSON_AddStringToObject(resp, "Response", "DeviceInform");
@@ -55,9 +128,7 @@ void on_inform(cJSON *, cJSON *resp)
 	cJSON_AddStringToObject(resp, "HW", "ESP32-P4-NANO");
 	cJSON_AddStringToObject(resp, "SN", s_sn);
 	cJSON_AddObjectToObject(resp, "Channel"); /* khong co kenh do: ThingsBoard chi giu thong tin co dinh */
-	char ip[16];
-	int rssi;
-	if (wifi_up(nullptr, ip, sizeof(ip), &rssi)) { cJSON_AddStringToObject(resp, "IP", ip); }
+	add_network(resp, false);
 }
 
 void on_scan(cJSON *, cJSON *resp)
@@ -164,7 +235,9 @@ void start_task(void *)
 	esp_err_t err = esp_hosted_bt_controller_init();
 	if (err == ESP_OK) { err = esp_hosted_bt_controller_enable(); }
 	if (err == ESP_OK) {
+		hbq_ble_register_command("ToolDescribe", on_describe);
 		hbq_ble_register_command("DeviceInform", on_inform);
+		hbq_ble_register_command("GetStatus", on_status);
 		hbq_ble_register_command("WifiScan", on_scan);
 		hbq_ble_register_command("WifiConnect", on_connect);
 		hbq_ble_register_command("ServerSetup", on_server_setup);
@@ -172,6 +245,10 @@ void start_task(void *)
 		hbq_ble_register_command("StartLogData", on_log_data);
 		hbq_ble_config_t cfg = HBQ_BLE_CONFIG_DEFAULT();
 		cfg.device_name = s_name;
+		cfg.adv_uri = discovery_uri;
+		/* 500-750 ms: giam thoi gian dung chung song 2.4 GHz voi Wi-Fi tren C6. */
+		cfg.adv_itvl_min = 800;
+		cfg.adv_itvl_max = 1200;
 		err = hbq_ble_init(&cfg);
 	}
 	if (err == ESP_OK) {

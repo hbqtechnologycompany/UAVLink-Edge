@@ -63,6 +63,16 @@ char s_ssid[33] = CONFIG_UAVLINK_WIFI_SSID;
 char s_pass[65] = CONFIG_UAVLINK_WIFI_PASSWORD;
 char s_cam_url[160] = CONFIG_UAVLINK_CAM_RTSP_URL;
 int32_t s_cam_kbps = CONFIG_UAVLINK_CAM_KBPS;
+CameraTuning s_cam_saved, s_cam_preview;
+constexpr char kCameraKey[] = "cam_isp1";
+constexpr char kVehicleKey[] = "vehicle";
+
+bool valid_camera(const CameraTuning &c)
+{
+	return c.hd >= 0 && c.hd <= 1 && c.brightness >= -64 && c.brightness <= 64 &&
+	       c.contrast >= 0 && c.contrast <= 255 && c.saturation >= 0 && c.saturation <= 255 &&
+	       c.hue >= 0 && c.hue <= 359;
+}
 
 Calibration default_cal()
 {
@@ -128,6 +138,17 @@ void settings_init()
 	len = sizeof(s_cam_url);
 	nvs_get_str(h, "cam_url", s_cam_url, &len);   /* khong co thi giu mac dinh */
 	nvs_get_i32(h, "cam_kbps", &s_cam_kbps);
+	CameraTuning tuning;
+	len = sizeof(tuning);
+	if (nvs_get_blob(h, kCameraKey, &tuning, &len) == ESP_OK && len == sizeof(tuning) && valid_camera(tuning)) {
+		s_cam_saved = s_cam_preview = tuning;
+	}
+	uint8_t vehicle;
+	len = sizeof(vehicle);
+	if (nvs_get_blob(h, kVehicleKey, &vehicle, &len) == ESP_OK && len == sizeof(vehicle) &&
+	    vehicle <= static_cast<uint8_t>(VehicleProfile::Rover)) {
+		control_preview_select(static_cast<VehicleProfile>(vehicle));
+	}
 	nvs_close(h);
 }
 
@@ -243,7 +264,46 @@ void settings_get_cam_url(char *url, size_t len)
 	portEXIT_CRITICAL(&s_lock);
 }
 
-int settings_get_cam_kbps() { return s_cam_kbps; }
+int settings_get_cam_kbps()
+{
+	portENTER_CRITICAL(&s_lock);
+	const int kbps = s_cam_kbps;
+	portEXIT_CRITICAL(&s_lock);
+	return kbps;
+}
+
+CameraTuning settings_get_camera(bool saved)
+{
+	portENTER_CRITICAL(&s_lock);
+	const CameraTuning value = saved ? s_cam_saved : s_cam_preview;
+	portEXIT_CRITICAL(&s_lock);
+	return value;
+}
+
+/* The HTTP server is the only writer. Only explicit save requests commit flash. */
+esp_err_t settings_set_camera(const CameraTuning &value, bool save)
+{
+	if (!valid_camera(value)) { return ESP_ERR_INVALID_ARG; }
+	if (save && value != settings_get_camera(true)) {
+		const esp_err_t err = store_blob(kCameraKey, &value, sizeof(value));
+		if (err != ESP_OK) { return err; }
+	}
+	portENTER_CRITICAL(&s_lock);
+	s_cam_preview = value;
+	if (save) { s_cam_saved = value; }
+	portEXIT_CRITICAL(&s_lock);
+	return ESP_OK;
+}
+
+esp_err_t settings_set_vehicle(VehicleProfile profile)
+{
+	const auto value = static_cast<uint8_t>(profile);
+	if (value > static_cast<uint8_t>(VehicleProfile::Rover)) { return ESP_ERR_INVALID_ARG; }
+	if (control_preview_status().profile == profile) { return ESP_OK; }
+	const auto err = store_blob(kVehicleKey, &value, sizeof(value));
+	if (err == ESP_OK) { control_preview_select(profile); }
+	return err;
+}
 
 esp_err_t settings_set_cam_url(const char *url)
 {

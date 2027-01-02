@@ -11,6 +11,7 @@ extern "C" {
 esp_err_t camera_start(void);
 #ifdef __cplusplus
 }
+#include "video_adapt.h"
 
 struct CameraInfo {
 	bool present;
@@ -19,10 +20,16 @@ struct CameraInfo {
 	float capture_fps, stream_fps;
 	float kbps;
 	uint32_t frames, errors, connects;
+	uint32_t tx_errors, encode_errors;
 	float send_ms;    /* thoi gian gui trung binh mot khung */
 	uint32_t skipped; /* khung bo vi mang gui khong kip */
+	float encoded_fps;
+	int target_fps, active_kbps;
+	bool can_scale, scaled, isp_crop, hd;
+	VideoMode mode;
 };
 CameraInfo camera_info();
-/* Goi sau khi doi URL hoac bitrate: ngat va ket noi lai. */
+bool camera_set_mode(VideoMode mode);
+/* Goi sau khi doi URL: ngat va ket noi lai. */
 void camera_restart_stream();
 #endif

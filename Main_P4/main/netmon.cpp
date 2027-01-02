@@ -1,4 +1,5 @@
 #include "netmon.h"
+#include "control_preview.h"
 
 #include "camera.h"
 #include "cloud.h"
@@ -27,8 +28,11 @@ constexpr size_t kPing = sizeof(icmp_echo_hdr) + 32;
 struct Probe {
 	uint32_t last_ms; /* lan tra loi gan nhat; 0 = giay vua roi khong tra loi */
 	uint16_t seq;
-	bool waiting;
+	bool waiting, missed;
 	int64_t sent_us;
+	uint64_t reply_us;
+	uint32_t reply_ms;
+	uint32_t target;
 	uint32_t got, lost, rtt_sum, rtt_max;
 };
 struct Acc {
@@ -54,7 +58,7 @@ portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t s_tcp_fast, s_tcp_rto; /* lwIP tang trong khoa cua no */
 
 /* Goi trong lwIP khi co goi ICMP toi: do duoc dung thoi diem, khong can task cho. */
-u8_t on_icmp(void *, raw_pcb *, pbuf *p, const ip_addr_t *)
+u8_t on_icmp(void *, raw_pcb *, pbuf *p, const ip_addr_t *from)
 {
 	const uint16_t ip_len = p->len >= sizeof(ip_hdr) ? IPH_HL_BYTES((const ip_hdr *)p->payload) : 0;
 	if (!ip_len || p->len < ip_len + sizeof(icmp_echo_hdr)) { return 0; }
@@ -62,8 +66,10 @@ u8_t on_icmp(void *, raw_pcb *, pbuf *p, const ip_addr_t *)
 	const uint16_t i = lwip_ntohs(e->id) - kIcmpId;
 	if (ICMPH_TYPE(e) != ICMP_ER || i > 1) { return 0; }
 	Probe &q = s_probe[i];
-	if (q.waiting && lwip_ntohs(e->seqno) == q.seq) {
-		const uint32_t ms = (esp_timer_get_time() - q.sent_us) / 1000;
+	if (q.waiting && ip_addr_get_ip4_u32(from) == q.target && lwip_ntohs(e->seqno) == q.seq) {
+		q.reply_us = esp_timer_get_time();
+		const uint32_t ms = (q.reply_us - q.sent_us) / 1000;
+		q.reply_ms = ms;
 		q.waiting = false;
 		q.last_ms = ms ? ms : 1;
 		q.got++;
@@ -78,10 +84,17 @@ u8_t on_icmp(void *, raw_pcb *, pbuf *p, const ip_addr_t *)
 void probe_send(int i, uint32_t addr, netif *via)
 {
 	Probe &q = s_probe[i];
+	const bool same_target = q.target == addr;
+	q.missed = same_target && q.waiting && q.reply_us != 0;
 	if (q.waiting) {
 		q.lost++;
 		q.waiting = false;
 		q.last_ms = 0;
+	}
+	if (!same_target) {
+		q.last_ms = q.reply_ms = 0;
+		q.reply_us = 0;
+		q.target = addr;
 	}
 	if (!addr) { return; }
 	pbuf *p = pbuf_alloc(PBUF_IP, kPing, PBUF_RAM);
@@ -108,7 +121,7 @@ void probe_tick()
 	if (!sta || esp_netif_get_ip_info(sta, &ip) != ESP_OK || !ip.ip.addr) { ip.gw.addr = 0; }
 	uint32_t vpn = 0;
 	uint16_t port;
-	if (!cloud_online() || !cloud_vpn_target(&vpn, &port)) { vpn = 0; }
+	if (!cloud_vpn_target(&vpn, &port)) { vpn = 0; }
 
 	LOCK_TCPIP_CORE();
 	if (!s_raw) {
@@ -191,6 +204,8 @@ NetPoint make_point()
 void second_tick()
 {
 	static Totals last;
+	static WifiQosPolicy policy;
+	static uint32_t last_slow, last_skip;
 	static uint32_t last_recv;
 	const Totals t = totals();
 	uint32_t recv = 0;
@@ -208,15 +223,34 @@ void second_tick()
 	n.mav_recv = recv;
 	n.sec.up_kbps = n.video_kbps + (uint32_t)(bps / 125.f);
 	n.sec.rssi = s_rssi;
+	const auto cam = camera_info();
+	esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+	const bool wifi = sta && esp_netif_is_netif_up(sta) && esp_netif_get_default_netif() == sta;
+	LOCK_TCPIP_CORE();
 	n.sec.ping_ms = s_probe[0].last_ms;
+	n.vpn_ms = s_probe[1].last_ms;
+	n.router_missed = s_probe[0].missed;
+	n.vpn_missed = s_probe[1].missed;
+	UNLOCK_TCPIP_CORE();
 	n.sec.bad = !s_rssi || !n.sec.ping_ms;
+	n.mav_send_slow = telemetry_slow_sends();
+	const bool busy = cam.streaming && (t.skipped - last_skip >= 3 ||
+	                  (cam.target_fps && cam.send_ms * cam.target_fps >= 700.f));
+	const bool stalled = t.tcp_rto != last.tcp_rto ||
+	                     (cam.streaming && cam.stream_fps < 20 && cam.stream_fps < cam.target_fps - 2);
+	const auto profile = control_preview_status().profile;
+	const bool drone = profile == VehicleProfile::Quad || profile == VehicleProfile::Hex;
+	n.qos = policy.update({wifi, n.sec.ping_ms, n.vpn_ms, n.router_missed, n.vpn_missed, t.mav_fail - last.mav_fail,
+	                       n.mav_send_slow - last_slow, busy, stalled, drone});
+	last_slow = n.mav_send_slow;
+	last_skip = t.skipped;
 	last = t;
 	last_recv = recv;
 
 	portENTER_CRITICAL(&s_lock);
 	s_now = n;
 	/* Truoc khi vao mang lan dau thi chua goi la chap chon. */
-	if (s_sec_count || !n.sec.bad) { s_sec[s_sec_count++ % kNetSecs] = n.sec; }
+	if (s_sec && (s_sec_count || !n.sec.bad)) { s_sec[s_sec_count++ % kNetSecs] = n.sec; }
 	portEXIT_CRITICAL(&s_lock);
 }
 
@@ -246,6 +280,9 @@ err_t __wrap_tcp_rexmit_rto_prepare(struct tcp_pcb *pcb)
 void netmon_disconnected(int reason)
 {
 	portENTER_CRITICAL(&s_lock);
+	s_rssi = 0;
+	s_now.sec.rssi = 0;
+	s_now.sec.bad = true;
 	s_acc.drops++;
 	s_acc.reason = reason;
 	portEXIT_CRITICAL(&s_lock);
@@ -257,7 +294,7 @@ void netmon_tick()
 	if (!s_hist) { s_hist = (NetPoint *)heap_caps_calloc(kNetPoints, sizeof(NetPoint), MALLOC_CAP_SPIRAM); }
 	if (!s_sec) { s_sec = (NetSec *)heap_caps_calloc(kNetSecs, sizeof(NetSec), MALLOC_CAP_SPIRAM); }
 	probe_tick();
-	if (s_sec) { second_tick(); }
+	second_tick(); // QoS and current counters remain available even without the history buffer.
 	if (!cloud_online()) { s_acc.no_session = true; }
 	if (++n % kNetPointS == 0 && s_hist) {
 		const NetPoint m = make_point();
@@ -310,4 +347,12 @@ NetNow netmon_now()
 	const NetNow n = s_now;
 	portEXIT_CRITICAL(&s_lock);
 	return n;
+}
+
+VpnProbe netmon_vpn_probe()
+{
+	LOCK_TCPIP_CORE();
+	const VpnProbe result = {s_probe[1].reply_us, s_probe[1].reply_ms};
+	UNLOCK_TCPIP_CORE();
+	return result;
 }

@@ -45,28 +45,46 @@ async function cmd(line,out){
 /* Mã truy cập đầy đủ: board chỉ trả khi có header riêng này. */
 const getKey=async()=>(await fetch("/api/key",{cache:"no-store",headers:{"X-UAVLink":"1"}})).json();
 const isOn=s=>s.server.state==="Đã kết nối";
+const authPost=(path,body="")=>fetch(path,{method:"POST",headers:{"X-UAVLink":"1"},body,cache:"no-store"});
 /* Board tự đẩy số liệu, trang không phải hỏi. each(s): mỗi giây một lần, each(null) khi mất liên lạc.
    more.imu(s): 10 lần/giây, bằng nhịp gửi MAVLink lên server. more.net(d): điểm đo mạng mới, 10 giây/lần.
    Tab bị ẩn thì đóng luồng để nhường chỗ cho máy khác. */
 function live(each,more={}){
-  let es=null,timer=0,S=null;
+  let es=null,timer=0,S=null,shown=true,nextAuthCheck=0,probe=null;
   const link=(t,ok)=>{$("link").textContent="● "+t;$("link").className=ok?"status-ok":"status-err";};
-  const close=()=>{clearTimeout(timer);if(es)es.close();es=null;};
-  const beat=()=>{clearTimeout(timer);timer=setTimeout(lost,4000);};
-  async function lost(){
-    close();let full=false;
-    try{full=(await fetch("/api/state",{cache:"no-store",signal:AbortSignal.timeout(3000)})).status===503;}catch(e){}
-    link(full?"Đã đủ 3 thiết bị":"Mất liên lạc");each(null);timer=setTimeout(open,2000);
+  const close=()=>{clearTimeout(timer);probe?.abort();probe=null;if(es)es.close();es=null;S=null;};
+  const beat=source=>{clearTimeout(timer);timer=setTimeout(()=>lost(source),4000);};
+  async function lost(source){
+    if(es!==source)return;
+    close();link("Đang chờ luồng trực tiếp");each(null);
+    if(!shown||document.hidden)return;
+    if(Date.now()>=nextAuthCheck){
+      nextAuthCheck=Date.now()+15000;
+      const attempt=probe=new AbortController();
+      const timeout=setTimeout(()=>attempt.abort(),2000);
+      try{
+        const r=await fetch("/api/auth",{cache:"no-store",signal:attempt.signal});
+        const state=await r.json();
+        if(probe===attempt&&!state.authenticated){location.replace("/login.html");return;}
+      }catch(error){}
+      finally{clearTimeout(timeout);}
+      if(probe!==attempt)return;
+      probe=null;
+    }
+    timer=setTimeout(open,1000+Math.random()*400);
   }
   function open(){
-    close();if(document.hidden)return;
-    es=new EventSource("/api/live"+(more.imu?"?f":""));beat();
-    es.addEventListener("s",e=>{S=JSON.parse(e.data);beat();link("Trực tuyến",1);each(S);if(more.imu)more.imu(S);});
-    es.addEventListener("i",e=>{beat();if(S){Object.assign(S.imu,JSON.parse(e.data));more.imu(S);}});
-    es.addEventListener("n",e=>{if(more.net)more.net(JSON.parse(e.data));});
-    es.onerror=lost;
+    if(es||!shown||document.hidden)return;
+    const source=es=new EventSource("/api/live"+(more.imu?"?f":""));
+    beat(source);
+    source.addEventListener("s",e=>{if(es!==source)return;S=JSON.parse(e.data);nextAuthCheck=0;beat(source);link("Trực tuyến",1);each(S);if(more.imu)more.imu(S);});
+    source.addEventListener("i",e=>{if(es!==source)return;beat(source);if(S&&more.imu){Object.assign(S.imu,JSON.parse(e.data));more.imu(S);}});
+    source.addEventListener("n",e=>{if(es===source&&more.net)more.net(JSON.parse(e.data));});
+    source.onerror=()=>lost(source);
   }
   document.addEventListener("visibilitychange",()=>document.hidden?close():open());
+  addEventListener("pagehide",()=>{shown=false;close();});
+  addEventListener("pageshow",()=>{shown=true;open();});
   open();
 }
 

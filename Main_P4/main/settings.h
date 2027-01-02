@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "control_preview.h"
 #include "modules/ekf2/EKF/common.h"
 #include "sensor_data.h"
 
@@ -33,6 +34,18 @@ void settings_get_cam_url(char *url, size_t len);
 int settings_get_cam_kbps();
 esp_err_t settings_set_cam_url(const char *url);
 esp_err_t settings_set_cam_kbps(int kbps);
+
+struct CameraTuning {
+	int32_t hd = 0;
+	int32_t brightness = 0;
+	int32_t contrast = 134;
+	int32_t saturation = 128;
+	int32_t hue = 0;
+	bool operator==(const CameraTuning &) const = default;
+};
+CameraTuning settings_get_camera(bool saved);
+esp_err_t settings_set_camera(const CameraTuning &value, bool save);
+esp_err_t settings_set_vehicle(VehicleProfile profile);
 
 /* Dich MAVLink: chuoi rong = broadcast tren moi giao dien mang dang len. */
 void settings_get_output(char *host, size_t len, uint16_t *port);

@@ -7,7 +7,7 @@
   <div class="panel full"><iframe id="v" allow="autoplay; fullscreen" style="aspect-ratio:5/4;max-height:70vh;border-radius:8px;background:#0f172a"></iframe>
     <div class="actions" style="margin-top:1rem"><button class="btn" id="play">▶ Xem</button><button class="btn btn-danger" id="stop">■ Dừng</button><button class="btn btn-secondary" id="full">⛶ Toàn màn hình</button><span class="mono muted" id="vinfo"></span></div></div>
   <div class="panel"><h2>Luồng video</h2><div class="status-grid">
-    <div class="status-item"><div class="status-label">Cảm biến</div><div id="res" class="status-value">...</div></div>
+    <div class="status-item"><div class="status-label">Độ phân giải phát</div><div id="res" class="status-value">...</div></div>
     <div class="status-item"><div class="status-label">Tốc độ chụp</div><div id="cap" class="status-value">...</div></div>
     <div class="status-item"><div class="status-label">Tốc độ phát</div><div id="fps" class="status-value">...</div></div>
     <div class="status-item"><div class="status-label">Băng thông</div><div id="kb" class="status-value">...</div></div>
@@ -15,6 +15,34 @@
   <div class="panel"><h2>Địa chỉ xem</h2>
     <div class="status-label">Trong mạng nội bộ (VLC)</div><div id="lan" class="status-value">...</div>
     <div class="status-label" style="margin-top:1rem">Trên server</div><div id="push" class="status-value">...</div><div id="pst"></div></div>
+  <div class="panel full">
+    <h2>Điều phối Wi-Fi</h2>
+    <div class="status-grid">
+      <div class="status-item"><div class="status-label">MAVLink cảm biến</div><div id="mav-hz" class="status-value">—</div></div>
+      <div class="status-item"><div class="status-label">Tổng gói MAVLink</div><div id="mav-rate" class="status-value">—</div></div>
+      <div class="status-item"><div class="status-label">Trần video theo mạng</div><div id="video-cap" class="status-value">—</div></div>
+      <div class="status-item"><div class="status-label">Bitrate đang đặt</div><div id="video-set" class="status-value">—</div></div>
+    </div>
+  </div>
+  <div class="panel full">
+    <h2>Chỉnh ảnh ISP</h2>
+    <fieldset id="image-controls" disabled style="border:0;min-width:0">
+      <label for="resolution">Độ phân giải tối đa</label>
+      <select id="resolution"><option value="0">800×600</option><option value="1">1280×720</option></select>
+      <div class="settings-grid" style="margin:1rem 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))">
+        <label>Độ sáng <output for="brightness" id="brightness-v"></output><br><input type="range" id="brightness" min="-64" max="64" value="0" style="width:100%"></label>
+        <label>Tương phản <output for="contrast" id="contrast-v"></output><br><input type="range" id="contrast" min="0" max="255" value="134" style="width:100%"></label>
+        <label>Bão hòa màu <output for="saturation" id="saturation-v"></output><br><input type="range" id="saturation" min="0" max="255" value="128" style="width:100%"></label>
+        <label>Sắc độ <output for="hue" id="hue-v"></output><br><input type="range" id="hue" min="0" max="359" value="0" style="width:100%"></label>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="save-image">Lưu vào flash</button>
+        <button type="button" class="btn btn-secondary" id="reset-image">Mặc định ảnh</button>
+        <button type="button" class="btn btn-secondary hidden" id="restart-camera">Khởi động lại để đổi độ phân giải</button>
+      </div>
+    </fieldset>
+    <p class="muted" id="image-status" role="status">Đang đọc cấu hình camera…</p>
+  </div>
 </div></div>
 <script src="/app.js"></script>
 <script>
@@ -22,10 +50,87 @@ $("full").onclick=()=>$("v").requestFullscreen();
 let src="",started=false;
 const play=()=>{if(src)$("v").src=src;else $("vinfo").textContent="Chưa nối server: mở địa chỉ nội bộ bên dưới bằng VLC";};
 $("play").onclick=play;$("stop").onclick=()=>{$("v").src="about:blank";};
+const sliders=["brightness","contrast","saturation","hue"];
+let previewTimer=0, pending=Promise.resolve();
+function showValues(){
+  for(const id of sliders) $(id+"-v").value=$(id).value+(id==="hue"?"°":"");
+}
+function cameraStatus(config){
+  const restart=config.saved_hd!==config.active_hd;
+  $("restart-camera").classList.toggle("hidden",!restart);
+  text("image-status",config.dirty?"Đang xem trước. Nhấn Lưu vào flash để giữ thông số."
+    :restart?"Đã lưu. Khởi động lại để đổi độ phân giải.":"Đã đồng bộ cấu hình lưu trong flash.");
+}
+async function loadCamera(){
+  try{
+    const response=await fetch("/api/camera",{cache:"no-store"});
+    if(!response.ok)throw new Error();
+    const config=await response.json();
+    for(const id of sliders) $(id).value=config[id];
+    $("resolution").value=config.hd?"1":"0";
+    showValues();
+    cameraStatus(config);
+    $("image-controls").disabled=false;
+  }catch{
+    text("image-status","Không đọc được cấu hình camera.");
+  }
+}
+function applyCamera(save){
+  clearTimeout(previewTimer);
+  const settings={hd:$("resolution").value==="1",save};
+  for(const id of sliders) settings[id]=Number($(id).value);
+  pending=pending.then(async()=>{
+    try{
+      const response=await fetch("/api/camera",{method:"POST",headers:{"X-UAVLink":"1","Content-Type":"application/json"},
+        body:JSON.stringify(settings)});
+      if(!response.ok)throw new Error();
+      cameraStatus(await response.json());
+    }catch{
+      text("image-status",save?"Không lưu được cấu hình camera.":"Không cập nhật được ảnh xem trước.");
+    }
+  });
+}
+function preview(){
+  showValues();
+  clearTimeout(previewTimer);
+  previewTimer=setTimeout(()=>applyCamera(false),250);
+}
+for(const id of sliders) $(id).oninput=preview;
+$("resolution").onchange=preview;
+$("save-image").onclick=()=>applyCamera(true);
+$("reset-image").onclick=()=>{
+  [0,134,128,0].forEach((value,index)=>{$(sliders[index]).value=value;});
+  preview();
+};
+$("restart-camera").onclick=async()=>{
+  $("image-controls").disabled=true;
+  clearTimeout(previewTimer);
+  await pending;
+  await cmd("reboot","image-status");
+  for(let attempt=0;attempt<30;attempt++){
+    await new Promise(resolve=>setTimeout(resolve,2500));
+    try{
+      const response=await fetch("/api/camera",{cache:"no-store",signal:AbortSignal.timeout(2000)});
+      if(response.ok){
+        const config=await response.json();
+        if(config.active_hd===config.saved_hd||attempt>=15){location.reload();return;}
+      }
+    }catch{}
+  }
+  $("image-controls").disabled=false;
+  text("image-status","Board chưa phản hồi sau khi khởi động lại.");
+};
+loadCamera();
 live(s=>{
   if(!s)return;const c=s.cam;
+  const hz=s.mav.sensor_hz;
+  text("mav-hz",(hz===20?"Drone":hz===10?"Cao":hz===5?"Trung bình":"Thấp")+" · "+hz+" Hz");
+  text("mav-rate",s.mav.rate.toFixed(1)+" gói/s");
+  text("video-cap",s.wifi_qos.active?s.wifi_qos.video_percent+"%":"Wi-Fi không hoạt động");
+  text("video-set",c.active_kbps+" kbit/s");
   src=c.pushing&&s.server.host?`http://${s.server.host}:8889/${s.server.uuid}/cam0/`:"";
   if(!started&&src){started=true;play();}
+  if(c.ok&&c.w>0&&c.h>0) $("v").style.aspectRatio=c.w+" / "+c.h;
   text("res",c.ok?c.w+"×"+c.h:"Không có",c.ok?"status-ok":"status-err");text("cap",c.cap.toFixed(0)+" fps");text("fps",c.fps.toFixed(0)+" fps");text("kb",(c.kbps/1000).toFixed(1)+" Mbit/s");
   text("lan",c.push?"Tắt (đang đẩy lên server)":"rtsp://"+s.wifi.ip+":8554/cam0");text("push",c.push||"Chưa bật kết nối server");
   $("pst").innerHTML=c.push?`<span class="pill ${c.pushing?"ok":"warn"}">${c.pushing?"Đang đẩy":"Đang nối lại"}</span>`:"";

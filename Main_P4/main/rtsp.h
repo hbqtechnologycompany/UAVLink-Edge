@@ -28,6 +28,7 @@ public:
 	/* data: mot khung H.264 dang Annex-B. */
 	esp_err_t send_frame(const uint8_t *data, size_t len, int64_t time_us);
 	void close();
+	void clear_codec() { _sps_len = _pps_len = 0; }
 	bool connected() const { return _sock >= 0; }
 
 private:
@@ -41,6 +42,7 @@ private:
 	static constexpr size_t kOutSize = 16 * 1024;
 	uint8_t *_out = nullptr; /* PSRAM, cap mot lan: RAM noi luc khoi dong rat it */
 	size_t _out_len = 0;
+	int64_t _send_deadline_us = 0;
 	bool drain();
 	bool serve_request(char *req, bool *playing);
 

@@ -26,7 +26,6 @@
 #include "nvs.h"
 #include "sdkconfig.h"
 #include "settings_c.h"
-#include "web.h"
 
 #define KNOWN_MAX      5
 #define ASSOC_S        15  /* cho bat tay voi router */
@@ -357,7 +356,6 @@ static void net_task(void *arg)
         if (tick) {
             last = xTaskGetTickCount();
             netmon_tick();
-            web_tick();
         }
     }
 }

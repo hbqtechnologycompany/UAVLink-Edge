@@ -90,7 +90,7 @@ menu "UAVLink P4"
 
     config UAVLINK_CAM_FPS
         int "Camera: so khung/giay toi da khi phat"
-        range 5 50
+        range 10 30
         default 30
 
     config UAVLINK_CAM_HFLIP
@@ -101,11 +101,41 @@ menu "UAVLink P4"
         bool "Camera: lat doc"
         default n
 
+    config UAVLINK_EKF_LITE
+        bool "EKF 9 trang thai toi uu cho P4"
+        default y
+        help
+            Hai bo loc gon cho hai IMU, uoc luong tu the va chieu cao. Tat de
+            dung PX4 EKF2 cho phep so sanh voi cung cam bien va telemetry.
+
     config UAVLINK_SIM_SENSORS
         bool "Du lieu cam bien gia lap (khong can module IMU)"
         default n
         help
             Board dung yen, nam ngang, mui huong Bac. Dung de kiem tra EKF2
             chay dung tren P4 truoc khi dau cam bien that.
+
+    config UAVLINK_GNSS_COUNT
+        int "So bo thu GPS doc lap (0/1/2)"
+        range 0 2
+        default 0
+        help
+            Doc UBX NAV-PVT tren UART1/UART2. Che do 2 GPS chon bo thu tot
+            va du phong. Cau hinh chan RX theo so do board truoc khi bat.
+
+    config UAVLINK_GPS1_RX
+        int "GPS 1 RX GPIO (UART1, -1 = chua gan)"
+        range -1 54
+        default -1
+
+    config UAVLINK_GPS2_RX
+        int "GPS 2 RX GPIO (UART2, -1 = chua gan)"
+        range -1 54
+        default -1
+
+    config UAVLINK_GPS_BAUD
+        int "Toc do UART GPS"
+        range 9600 230400
+        default 115200
 
 endmenu
